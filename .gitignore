@@ -1,0 +1,19 @@
+# 构建产物
+bin/
+obj/
+.vs/
+*.user
+*.suo
+
+# 发布产物（单文件 exe 73 MB，放在 GitHub Release 里，不进 git 历史）
+发布/
+
+# 本地大模型（491 MB，自行下载放到 PcCleaner\models\ 下）
+models/*.gguf
+**/models/*.gguf
+
+# 偶发文件
+*.log
+
+# 需求/开发过程文档（含对话原文，不入公开库）
+需求方案.txt

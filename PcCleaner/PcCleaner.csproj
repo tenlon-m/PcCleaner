@@ -1,0 +1,65 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <!-- 带 Windows SDK 版本号：为了用系统自带的离线 OCR（Windows.Media.Ocr）认出取不到词的界面 -->
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
+    <UseWindowsForms>true</UseWindowsForms>
+    <UseWPF>true</UseWPF>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>PcCleaner</RootNamespace>
+    <AssemblyName>PcCleaner</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <Version>1.5.10</Version>
+    <FileVersion>1.5.10.0</FileVersion>
+    <Product>电脑清理与C盘瘦身</Product>
+    <AssemblyTitle>电脑清理与C盘瘦身</AssemblyTitle>
+    <Company>PcCleaner</Company>
+    <Copyright>本地工具，自用</Copyright>
+    <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
+    <DebugType>none</DebugType>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Remove="app.ico" />
+    <EmbeddedResource Include="app.ico" LogicalName="PcCleaner.app.ico" />
+    <!-- 帮助窗口（F1）直接显示这份 README：内嵌保证离线/删了文件也能看，同时发布时再拷一份到 exe 旁边 -->
+    <EmbeddedResource Include="..\README.md" LogicalName="PcCleaner.README.md" />
+    <Content Include="..\README.md" Link="README.md" CopyToPublishDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+
+  <!-- 内置本地模型：发布时把 models 目录里的 .gguf 一起拷到输出目录（不打进单文件，方便换成更大的模型） -->
+  <ItemGroup>
+    <None Include="models\*.gguf" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" Visible="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="LLamaSharp" Version="1.1.2" />
+    <!-- 只下载原生库包用于取 llama.cpp 的 dll，不把它当成要发布的资产：dll 以资源形式内嵌进 exe -->
+    <PackageDownload Include="LLamaSharp.Backend.Cpu" Version="[1.1.2]" />
+  </ItemGroup>
+
+  <!-- 内嵌 llama.cpp 原生库（avx2 为主，另带 noavx 的 ggml-cpu 兼容老 CPU） -->
+  <ItemGroup>
+    <EmbeddedResource Include="$(NuGetPackageRoot)llamasharp.backend.cpu\1.1.2\LLamaSharpRuntimes\win-x64\native\avx2\ggml-base.dll" LogicalName="PcCleaner.native.avx2.ggml-base.dll" />
+    <EmbeddedResource Include="$(NuGetPackageRoot)llamasharp.backend.cpu\1.1.2\LLamaSharpRuntimes\win-x64\native\avx2\ggml-cpu.dll" LogicalName="PcCleaner.native.avx2.ggml-cpu.dll" />
+    <EmbeddedResource Include="$(NuGetPackageRoot)llamasharp.backend.cpu\1.1.2\LLamaSharpRuntimes\win-x64\native\avx2\ggml.dll" LogicalName="PcCleaner.native.avx2.ggml.dll" />
+    <EmbeddedResource Include="$(NuGetPackageRoot)llamasharp.backend.cpu\1.1.2\LLamaSharpRuntimes\win-x64\native\avx2\llama.dll" LogicalName="PcCleaner.native.avx2.llama.dll" />
+    <EmbeddedResource Include="$(NuGetPackageRoot)llamasharp.backend.cpu\1.1.2\LLamaSharpRuntimes\win-x64\native\noavx\ggml-cpu.dll" LogicalName="PcCleaner.native.noavx.ggml-cpu.dll" />
+  </ItemGroup>
+
+</Project>
+
+
+
+
+
+
+
+
+
