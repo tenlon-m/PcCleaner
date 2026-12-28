@@ -70,6 +70,34 @@ internal static class Program
             return;
         }
 
+        // 命令行自检占用查询：PcCleaner.exe --unlock-scan "<路径>"
+        // 走的是「解除占用」窗口同一段 Restart Manager 查询代码，把结果打到标准输出，便于真机核对。
+        if (argv.Length >= 3 && argv[1].Equals("--unlock-scan", StringComparison.OrdinalIgnoreCase))
+        {
+            RunCliUnlockScan(argv[2]);
+            return;
+        }
+
+        // 资源管理器右键「解除占用」：PcCleaner.exe --unlock "<文件或文件夹路径>"
+        // 必须放在单实例互斥体之前，否则第二个进程会先弹「程序已经在运行」而打不开这个窗口。
+        if (argv.Length >= 2 && argv[1].Equals("--unlock", StringComparison.OrdinalIgnoreCase))
+        {
+            var target = argv.Length >= 3 ? argv[2] : "";
+            Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            Application.ThreadException += (s, e) => Log.Error("解除占用窗口异常", e.Exception);
+
+            if (string.IsNullOrWhiteSpace(target) || (!File.Exists(target) && !Directory.Exists(target)))
+            {
+                MessageBox.Show("没有拿到要检查的文件或文件夹路径。\n请从资源管理器里右键目标 →「解除文件/文件夹占用（PcCleaner）」。",
+                    "解除文件/文件夹占用", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            Application.Run(new UnlockDialog(target));
+            return;
+        }
+
         // 开机自启登记的命令里带 --minimized：登录后直接待在托盘，不弹主界面
         if (argv.Any(a => a.Equals("--minimized", StringComparison.OrdinalIgnoreCase)))
             MainForm.StartMinimized = true;
@@ -156,6 +184,35 @@ internal static class Program
         catch (Exception ex) { sb.AppendLine("exception=" + ex); }
 
         try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "pc_startup_probe.txt"), sb.ToString(), System.Text.Encoding.UTF8); }
+        catch { }
+        Console.WriteLine(sb.ToString());
+    }
+
+    private static void RunCliUnlockScan(string path)
+    {
+        var sb = new System.Text.StringBuilder();
+        try
+        {
+            sb.AppendLine("version=" + AppInfo.Version);
+            sb.AppendLine("target=" + path);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var scan = RestartManager.Scan(path);
+            sw.Stop();
+            sb.AppendLine("elapsed=" + sw.ElapsedMilliseconds + "ms");
+            sb.AppendLine($"exists={scan.Exists} isDir={scan.IsDirectory} filesChecked={scan.FilesChecked} " +
+                          $"dirHandleFree={(scan.DirectoryHandleFree.HasValue ? scan.DirectoryHandleFree.ToString() : "n/a")} " +
+                          $"exclusiveOpenOk={(scan.ExclusiveOpenOk.HasValue ? scan.ExclusiveOpenOk.ToString() : "n/a")} busy={scan.Busy}");
+            sb.AppendLine("lockers=" + scan.Lockers.Count);
+            foreach (var l in scan.Lockers)
+                sb.AppendLine($"  * {l.ProcessName} pid={l.Pid} type={l.AppTypeText} service={l.ServiceName} app={l.AppName} " +
+                              $"canKill={l.CanKill} block={l.BlockReason} exe={l.ExePath} restartable={l.Restartable}");
+            foreach (var p in scan.Problems) sb.AppendLine("  ! " + p);
+        }
+        catch (Exception ex)
+        {
+            sb.AppendLine("ERROR " + ex);
+        }
+        try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "pc_unlock_scan.txt"), sb.ToString(), System.Text.Encoding.UTF8); }
         catch { }
         Console.WriteLine(sb.ToString());
     }

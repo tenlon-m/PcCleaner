@@ -67,6 +67,7 @@ public sealed class MainForm : Form
         {
             ApplyTranslationSettings(); ApplyPopupSettings();
             SyncAutoStartUi();
+            RegisterShellMenuOnce();
 
             // 开机自启（计划任务带的 --minimized）：登录后直接待在托盘，不弹主界面
             if (StartMinimized)
@@ -532,6 +533,25 @@ public sealed class MainForm : Form
         if (WindowState == FormWindowState.Minimized && Cfg.MinimizeToTray) HideToTray();
     }
 
+    // 资源管理器右键「解除占用」：程序启动时登记到 HKCU（不需要管理员），退出时撤销。
+    private void RegisterShellMenuOnce()
+    {
+        try
+        {
+            var exe = Environment.ProcessPath;
+            if (!Cfg.ShellUnlockMenu)
+            {
+                // 设置里关着：顺手把上次异常退出（强杀/崩溃）留下的登记清掉
+                if (ShellMenu.IsRegistered()) ShellMenu.Unregister(out _);
+                return;
+            }
+            if (string.IsNullOrEmpty(exe)) return;
+            if (!ShellMenu.Register(exe, out var err))
+                Log.Warn("[右键菜单] 登记失败：" + err);
+        }
+        catch (Exception ex) { Log.Warn("[右键菜单] 登记异常：" + ex.Message); }
+    }
+
     private void OnFormClosing(object sender, FormClosingEventArgs e)
     {
         if (!_allowClose && Cfg.CloseToTray && e.CloseReason == CloseReason.UserClosing)
@@ -546,6 +566,7 @@ public sealed class MainForm : Form
             if (_hotkeyRegistered) Native.UnregisterHotKey(Handle, _hotkeyId);
             if (_mouseHook != IntPtr.Zero) Native.UnhookWindowsHookEx(_mouseHook);
             Blocker.Stop();
+            try { ShellMenu.Unregister(out _); } catch { }   // 右键菜单只在程序运行时存在
             _tray.Visible = false;
             _tray.Dispose();
             _spaceTimer.Stop();

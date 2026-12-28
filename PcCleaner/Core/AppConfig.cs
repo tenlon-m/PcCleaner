@@ -30,6 +30,9 @@ public sealed class AppConfig
     public bool CreateShortcutForFiles { get; set; } = true;
     public bool AllowAdvancedRegistry { get; set; }
 
+    /// <summary>程序运行时在资源管理器右键菜单里加「解除文件/文件夹占用」这一项。</summary>
+    public bool ShellUnlockMenu { get; set; } = true;
+
     // 托盘
     public bool MinimizeToTray { get; set; } = true;
     public bool CloseToTray { get; set; }

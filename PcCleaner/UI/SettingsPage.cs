@@ -12,6 +12,7 @@ public sealed class SettingsPage : UserControl
     private readonly CheckBox _chkCloseTray = new();
     private readonly CheckBox _chkWarn = new();
     private readonly CheckBox _chkAutoStart = new();
+    private readonly CheckBox _chkShellUnlock = new();
     private readonly Label _autoInfo = new();
     private readonly Button _btnAutoFix;
     private readonly NumericUpDown _warnGb = new();
@@ -40,7 +41,10 @@ public sealed class SettingsPage : UserControl
         head.Controls.Add(desc);
         root.Controls.Add(head, 0, 0);
 
-        var card = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(20) };
+        // 设置内容比一屏长时（小窗口 / 高 DPI / 文案变长）必须能滚，所以卡片放进 AutoScroll 面板，
+        // 卡片高度按最下面那个控件的 Bottom 动态长高。
+        var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Theme.Bg };
+        var card = new Panel { Dock = DockStyle.Top, Height = 640, BackColor = Color.White, Padding = new Padding(20) };
 
         var t1 = Theme.Label("迁移设置", false, Theme.Bold9);
         t1.Location = new Point(20, 18);
@@ -97,18 +101,34 @@ public sealed class SettingsPage : UserControl
         gb.Location = new Point(248, 192);
         card.Controls.Add(gb);
 
+        // 下面几组（开机启动 / 右键菜单 / 数据与日志 / 关于）统一放进竖向流式布局：
+        // 原来按绝对坐标排，提示文字一换行就和下一组标题叠在一起（v1.5.14 真机截图实锤），
+        // 改成 AutoSize + 自动高度后，换行、缩放、改文案都不用再手算 y 坐标。
+        var flow = new FlowLayoutPanel
+        {
+            Location = new Point(20, 214),
+            Size = new Size(860, 10),
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            FlowDirection = FlowDirection.TopDown,
+            WrapContents = false,
+            BackColor = Color.White,
+            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+        };
+        card.Controls.Add(flow);
+
         // ---- 开机启动（改的是系统登记，勾选即时生效，不用点「保存设置」）----
         var tAuto = Theme.Label("开机启动", false, Theme.Bold9);
-        tAuto.Location = new Point(20, 224);
-        card.Controls.Add(tAuto);
+        tAuto.Margin = new Padding(0, 0, 0, 4);
+        flow.Controls.Add(tAuto);
 
         _chkAutoStart.Text = "开机自动启动本程序（登录后自动缩到托盘，弹窗拦截与划词翻译照常工作）";
         _chkAutoStart.AutoSize = true;
-        _chkAutoStart.Location = new Point(20, 254);
+        _chkAutoStart.Margin = new Padding(0, 0, 0, 2);
         _chkAutoStart.MouseDown += (s, e) => _lastAutoStartMouseDown = DateTime.UtcNow;
         // 键盘空格切换也要算"用户自己按的"，否则会被下面的防误触校验当成异常翻转撤回
         _chkAutoStart.KeyDown += (s, e) => { if (e.KeyCode == Keys.Space) _lastAutoStartMouseDown = DateTime.UtcNow; };
-        card.Controls.Add(_chkAutoStart);
+        flow.Controls.Add(_chkAutoStart);
 
         _chkAutoStart.CheckedChanged += (s, e) =>
         {
@@ -135,7 +155,7 @@ public sealed class SettingsPage : UserControl
         };
 
         _btnAutoFix = Theme.GhostButton("重新登记", 92, 26);
-        _btnAutoFix.Location = new Point(330, 250);
+        _btnAutoFix.Margin = new Padding(0, 0, 0, 4);
         _btnAutoFix.Visible = false;
         _btnAutoFix.Click += (s, e) =>
         {
@@ -147,63 +167,119 @@ public sealed class SettingsPage : UserControl
                 _host.SetStatus("开机自启动已重新登记为当前程序位置");
             }
         };
-        card.Controls.Add(_btnAutoFix);
+        flow.Controls.Add(_btnAutoFix);
 
-        _autoInfo.AutoSize = false;
-        _autoInfo.Size = new Size(720, 34);
+        _autoInfo.AutoSize = true;
+        _autoInfo.MaximumSize = new Size(860, 0);
         _autoInfo.Font = Theme.Small;
         _autoInfo.ForeColor = Theme.SubText;
-        _autoInfo.Location = new Point(20, 282);
-        card.Controls.Add(_autoInfo);
+        _autoInfo.Margin = new Padding(0, 0, 0, 8);
+        _autoInfo.BackColor = Color.White;
+        flow.Controls.Add(_autoInfo);
 
-        var t3 = Theme.Label("数据与日志", false, Theme.Bold9);
-        t3.Location = new Point(20, 320);
-        card.Controls.Add(t3);
+        var t3 = Theme.Label("资源管理器右键菜单", false, Theme.Bold9);
+        t3.Margin = new Padding(0, 0, 0, 4);
+        flow.Controls.Add(t3);
+
+        _chkShellUnlock.Text = "运行时在文件/文件夹右键菜单加「解除占用」（退出即移除）";
+        _chkShellUnlock.AutoSize = true;
+        _chkShellUnlock.Margin = new Padding(0, 0, 0, 6);
+        _chkShellUnlock.Checked = _host.Cfg.ShellUnlockMenu;
+        flow.Controls.Add(_chkShellUnlock);
+
+        var t4 = Theme.Label("数据与日志", false, Theme.Bold9);
+        t4.Margin = new Padding(0, 0, 0, 4);
+        flow.Controls.Add(t4);
+
+        var dataRow = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            Margin = new Padding(0, 0, 0, 6),
+            BackColor = Color.White
+        };
+        flow.Controls.Add(dataRow);
 
         var btnLogDir = Theme.GhostButton("打开日志目录", 116, 30);
-        btnLogDir.Location = new Point(20, 350);
+        btnLogDir.Margin = new Padding(0, 0, 10, 0);
         btnLogDir.Click += (s, e) => OpenDir(Log.Dir);
-        card.Controls.Add(btnLogDir);
+        dataRow.Controls.Add(btnLogDir);
 
         var btnCfgDir = Theme.GhostButton("打开配置目录", 116, 30);
-        btnCfgDir.Location = new Point(146, 350);
+        btnCfgDir.Margin = new Padding(0, 0, 10, 0);
         btnCfgDir.Click += (s, e) => OpenDir(AppConfig.Dir);
-        card.Controls.Add(btnCfgDir);
+        dataRow.Controls.Add(btnCfgDir);
 
         var btnRegDir = Theme.GhostButton("注册表备份目录", 126, 30);
-        btnRegDir.Location = new Point(272, 350);
+        btnRegDir.Margin = Padding.Empty;
         btnRegDir.Click += (s, e) => OpenDir(Path.Combine(AppConfig.Dir, "regbackup"));
-        card.Controls.Add(btnRegDir);
+        dataRow.Controls.Add(btnRegDir);
+
+        var saveRow = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            Margin = new Padding(0, 0, 0, 6),
+            BackColor = Color.White
+        };
+        flow.Controls.Add(saveRow);
 
         var btnSave = Theme.PrimaryButton("保存设置", 116, 34);
-        btnSave.Location = new Point(20, 398);
+        btnSave.Margin = new Padding(0, 0, 10, 0);
         btnSave.Click += (s, e) => SaveSettings();
-        card.Controls.Add(btnSave);
+        saveRow.Controls.Add(btnSave);
 
         var btnHelp = Theme.GhostButton("帮助 / 关于（README）", 176, 34);
-        btnHelp.Location = new Point(146, 398);
+        btnHelp.Margin = new Padding(0, 0, 12, 0);
         btnHelp.Click += (s, e) => _host.OpenHelp();
-        card.Controls.Add(btnHelp);
+        saveRow.Controls.Add(btnHelp);
 
         _phase.AutoSize = true;
         _phase.Font = Theme.Small;
         _phase.ForeColor = Theme.Ok;
-        _phase.Location = new Point(340, 406);
-        card.Controls.Add(_phase);
+        _phase.Margin = new Padding(0, 8, 0, 0);
+        _phase.BackColor = Color.White;
+        saveRow.Controls.Add(_phase);
 
         var about = Theme.Label($"{AppInfo.Name}　{AppInfo.VersionTag}　·　垃圾清理、C 盘大文件/软件迁移、卸载残留、启动项、右键菜单、网络修复、重复文件、弹窗拦截、划词翻译", true);
-        about.Location = new Point(20, 444);
-        card.Controls.Add(about);
+        about.MaximumSize = new Size(860, 0);
+        about.Margin = new Padding(0, 2, 0, 2);
+        about.BackColor = Color.White;
+        flow.Controls.Add(about);
 
         var about2 = Theme.Label($"程序位置：{AppInfo.ExeDir}", true);
-        about2.Location = new Point(20, 470);
-        card.Controls.Add(about2);
+        about2.MaximumSize = new Size(860, 0);
+        about2.Margin = new Padding(0, 0, 0, 2);
+        about2.BackColor = Color.White;
+        flow.Controls.Add(about2);
 
         var about3 = Theme.Label("所有删除/禁用操作都有日志（见日志目录），注册表改动会先导出 .reg 备份。按 F1 可随时查看帮助。", true);
-        about3.Location = new Point(20, 492);
-        card.Controls.Add(about3);
+        about3.MaximumSize = new Size(860, 0);
+        about3.Margin = new Padding(0, 0, 0, 0);
+        about3.BackColor = Color.White;
+        flow.Controls.Add(about3);
 
-        root.Controls.Add(card, 0, 1);
+        // 窗口缩放时同步换行宽度（否则 AutoSize 标签会按固定 860 宽度换行，窄窗口下被裁掉）
+        var wrapLabels = new Control[] { _autoInfo, about, about2, about3 };
+        flow.Resize += (s, e) =>
+        {
+            int w = Math.Max(200, flow.ClientSize.Width - 8);
+            foreach (var lb in wrapLabels) lb.MaximumSize = new Size(w, 0);
+        };
+
+        // 卡片随内容长高，超出一屏就由外层 AutoScroll 出滚动条
+        flow.SizeChanged += (s, e) =>
+        {
+            int need = flow.Bottom + 24;
+            if (card.Height < need) card.Height = need;
+        };
+
+        scroll.Controls.Add(card);
+        root.Controls.Add(scroll, 0, 1);
 
         var foot = Theme.Label("建议：迁移前先关闭相关程序；迁移后用几天确认软件正常，再考虑清理旧备份。", true);
         root.Controls.Add(foot, 0, 2);
@@ -238,8 +314,31 @@ public sealed class SettingsPage : UserControl
         cfg.CloseToTray = _chkCloseTray.Checked;
         cfg.TrayLowSpaceWarn = _chkWarn.Checked;
         cfg.LowSpaceWarnGB = (int)_warnGb.Value;
+
+        // 右键菜单开关：立刻按新状态登记/撤销，不用等下次启动
+        var wantMenu = _chkShellUnlock.Checked;
+        if (wantMenu != cfg.ShellUnlockMenu)
+        {
+            cfg.ShellUnlockMenu = wantMenu;
+            try
+            {
+                if (wantMenu)
+                {
+                    var exe = Environment.ProcessPath ?? "";
+                    if (ShellMenu.Register(exe, out var err)) _phase.Text = "已保存，右键菜单已登记";
+                    else _phase.Text = "已保存，但右键菜单登记失败：" + err;
+                }
+                else
+                {
+                    if (ShellMenu.Unregister(out var err2)) _phase.Text = "已保存，右键菜单已移除";
+                    else _phase.Text = "已保存，但右键菜单移除失败：" + err2;
+                }
+            }
+            catch (Exception ex) { _phase.Text = "已保存，但右键菜单操作异常：" + ex.Message; }
+        }
+
         cfg.Save();
-        _phase.Text = "已保存";
+        if (_phase.Text.Length == 0 || _phase.Text == "已保存") _phase.Text = "已保存";
         _host.SetStatus("设置已保存");
     }
 

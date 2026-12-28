@@ -153,31 +153,29 @@ public sealed class JunkPage : UserControl
         Controls.Add(root);
     }
 
-    /// <summary>0 号状态图：全空，用来让某一行的复选框「不存在」。</summary>
+    /// <summary>0 号状态图：完全透明，用来让某一行的复选框「不存在」。</summary>
     private static Bitmap BlankBoxImage()
     {
         var bmp = new Bitmap(16, 16);
-        using var g = Graphics.FromImage(bmp);
-        g.Clear(Color.White);
-        return bmp;
+        return bmp;   // 32bpp ARGB 默认全透明
     }
 
-    /// <summary>1/2 号状态图：仿系统复选框（白底灰框 / 主色填充 + 白勾）。</summary>
+    /// <summary>1/2 号状态图：仿系统复选框（透明底 + 1px 留边 + 14px 方框，尽量占满 16px 位，避免看起来「缺一块」）。</summary>
     private static Bitmap CheckBoxImage(bool ticked)
     {
         var bmp = new Bitmap(16, 16);
         using var g = Graphics.FromImage(bmp);
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.Clear(Color.White);
-        var box = new Rectangle(2, 2, 12, 12);
+        g.Clear(Color.Transparent);
+        var box = new Rectangle(1, 1, 14, 14);
         if (ticked)
         {
             using var fill = new SolidBrush(Theme.Primary);
             using var pen = new Pen(Theme.Primary);
             g.FillRectangle(fill, box);
             g.DrawRectangle(pen, box.X, box.Y, box.Width - 1, box.Height - 1);
-            using var tick = new Pen(Color.White, 2f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
-            g.DrawLines(tick, new[] { new PointF(5f, 8.6f), new PointF(7.4f, 11f), new PointF(11.6f, 5.2f) });
+            using var tick = new Pen(Color.White, 2.2f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+            g.DrawLines(tick, new[] { new PointF(4.2f, 8.4f), new PointF(6.9f, 11.2f), new PointF(11.9f, 4.8f) });
         }
         else
         {
