@@ -451,76 +451,16 @@ public sealed class MainForm : Form
         };
         menu.Items.Add(_trayAutoStartItem);
 
-        menu.Items.Add("清空回收站（所有本地磁盘）", null, async (s, e) =>
+        menu.Items.Add("清空回收站（所有本地磁盘）", null, (s, e) =>
         {
-            IWin32Window owner = Visible ? this : null;
-            var drives = DriveInfo.GetDrives()
-                .Where(d => d.IsReady && d.DriveType == DriveType.Fixed && d.Name.Length >= 2)
-                .OrderBy(d => d.Name, StringComparer.OrdinalIgnoreCase)
-                .ToList();
-
-            // 资源管理器的「回收站」是所有磁盘合并显示，这里按盘统计，避免"说已清空、那边还有一堆"
-            var pending = new List<(string Root, string Name, long Count, long Size)>();
-            foreach (var d in drives)
+            // 先摊开明细（文件夹/文件个数、各项原路径与大小）+ 进度条，再让用户决定清不清；
+            // 以前只有一个确认框和"已清空"提示，看不到到底清掉了什么。
+            using var dlg = new RecycleBinDialog();
+            dlg.ShowDialog(Visible ? this : null);
+            if (dlg.Emptied)
             {
-                var root = d.RootDirectory.FullName;
-                var (qSize, qCount) = Native.QueryRecycleBin(root);
-                if (qCount > 0) pending.Add((root, d.Name, qCount, qSize));
-            }
-
-            if (pending.Count == 0)
-            {
-                MessageBox.Show(owner, "所有本地磁盘的回收站都是空的。", "清空回收站");
-                return;
-            }
-
-            long totalItems = pending.Sum(p => p.Count);
-            long totalSize = pending.Sum(p => p.Size);
-            var detail = string.Join("\n", pending.Select(p => $"· {p.Name}　{p.Count} 项，约 {Fmt.Size(p.Size)}"));
-            var r = MessageBox.Show(owner,
-                $"将清空以下磁盘的回收站（合计 {totalItems} 项，约 {Fmt.Size(totalSize)}）：\n\n{detail}\n\n" +
-                "清空后无法恢复（不进回收站）。若里面有还想留着的东西，请先打开回收站还原。\n\n确定继续？",
-                "清空回收站", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning);
-            if (r != DialogResult.OK) return;
-
-            SetStatus("正在清空回收站…");
-            var lines = new List<string>();
-            var leftovers = new List<string>();
-            foreach (var p in pending)
-            {
-                var before = p;
-                var ok = await Task.Run(() => Native.EmptyRecycleBin(before.Root));
-                var (leftSize, leftCount) = Native.QueryRecycleBin(before.Root);
-                if (!ok && leftCount >= before.Count)
-                    lines.Add($"{before.Name} 清空失败（可能有文件被占用）");
-                else if (leftCount > 0)
-                {
-                    lines.Add($"{before.Name} 部分清空：原 {before.Count} 项，仍剩 {leftCount} 项");
-                    leftovers.Add(before.Name);
-                }
-                else
-                    lines.Add($"{before.Name} 已清空 {before.Count} 项，释放约 {Fmt.Size(before.Size)}");
-
-                Log.Info($"[回收站] {before.Name} 清理前 {before.Count} 项 / {Fmt.Size(before.Size)}，清理后剩 {leftCount} 项");
-            }
-
-            RefreshDiskInfo();
-            SetStatus(leftovers.Count == 0 ? "回收站已清空（所有本地磁盘）" : "回收站已清理，部分项目被占用未删除");
-
-            if (!Visible)
-            {
-                _tray.ShowBalloonTip(3000, leftovers.Count == 0 ? "回收站已清空" : "回收站已清理",
-                    $"共 {totalItems} 项，约 {Fmt.Size(totalSize)}" + (leftovers.Count == 0 ? "" : "；" + string.Join("、", leftovers) + " 有残留"),
-                    ToolTipIcon.Info);
-            }
-            else
-            {
-                MessageBox.Show(this,
-                    string.Join("\n", lines) +
-                    (leftovers.Count > 0
-                        ? "\n\n剩余项目正在被程序占用，关闭相关程序后再点一次即可。"
-                        : "\n\n资源管理器里的回收站现在应为空；若仍显示条目，按 F5 刷新。"),
-                    "清空回收站", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                RefreshDiskInfo();
+                SetStatus("回收站已清理（详见回收站明细窗口与日志）");
             }
         });
 

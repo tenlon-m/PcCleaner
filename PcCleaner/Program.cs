@@ -52,6 +52,24 @@ internal static class Program
             return;
         }
 
+        // 命令行自检回收站盘点：PcCleaner.exe --recycle-scan
+        // 走的是托盘「清空回收站」窗口同一段扫描代码（只读，不动任何文件）。
+        if (argv.Length >= 2 && argv[1].Equals("--recycle-scan", StringComparison.OrdinalIgnoreCase))
+        {
+            RunCliRecycleScan();
+            return;
+        }
+
+        // 调试用：直接打开「回收站明细与清空」窗口（等同于托盘右键点那一项），方便截图与验收
+        if (argv.Length >= 2 && argv[1].Equals("--recycle-dialog", StringComparison.OrdinalIgnoreCase))
+        {
+            Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            Application.Run(new RecycleBinDialog());
+            return;
+        }
+
         // 开机自启登记的命令里带 --minimized：登录后直接待在托盘，不弹主界面
         if (argv.Any(a => a.Equals("--minimized", StringComparison.OrdinalIgnoreCase)))
             MainForm.StartMinimized = true;
@@ -138,6 +156,38 @@ internal static class Program
         catch (Exception ex) { sb.AppendLine("exception=" + ex); }
 
         try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "pc_startup_probe.txt"), sb.ToString(), System.Text.Encoding.UTF8); }
+        catch { }
+        Console.WriteLine(sb.ToString());
+    }
+
+    private static void RunCliRecycleScan()
+    {
+        var sb = new System.Text.StringBuilder();
+        try
+        {
+            sb.AppendLine("version=" + AppInfo.Version);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var drives = PcCleaner.Clean.RecycleBinInspector.Scan(null, CancellationToken.None);
+            sw.Stop();
+            sb.AppendLine("elapsed=" + sw.ElapsedMilliseconds + "ms");
+            foreach (var d in drives)
+            {
+                sb.AppendLine($"[{d.DriveName}] 文件夹={d.Folders} 文件={d.Files} 合计={d.ItemCount} 大小={d.SizeText} " +
+                              $"系统口径={d.QueryCount}项/{Fmt.Size(d.QuerySize)} BinFound={d.BinsFound}");
+                foreach (var p in d.Problems) sb.AppendLine("  ! " + p);
+                foreach (var e in d.Entries.OrderByDescending(x => x.Bytes).Take(8))
+                    sb.AppendLine($"   - {(e.IsFolder ? "[文件夹]" : "[文件]")} {e.Name} | {Fmt.Size(e.Bytes)} | " +
+                                  $"{(e.OriginalPath.Length > 0 ? e.OriginalPath : "(无原路径)")} | " +
+                                  $"{(e.DeletedAt.HasValue ? e.DeletedAt.Value.ToString("yyyy-MM-dd HH:mm") : "-")}");
+                sb.AppendLine($"   文件夹条目 {d.Folders} 个，合计 {Fmt.Size(d.Entries.Where(x => x.IsFolder).Sum(x => x.Bytes))}；" +
+                              $"文件条目 {d.Files} 个，合计 {Fmt.Size(d.Entries.Where(x => !x.IsFolder).Sum(x => x.Bytes))}");
+                foreach (var e in d.Entries.Where(x => x.IsFolder).OrderByDescending(x => x.Bytes).Take(3))
+                    sb.AppendLine($"   * [文件夹样例] {e.Name} | {Fmt.Size(e.Bytes)} | {(e.OriginalPath.Length > 0 ? e.OriginalPath : "(无原路径)")}");
+            }
+        }
+        catch (Exception ex) { sb.AppendLine("exception=" + ex); }
+
+        try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "pc_recycle_probe.txt"), sb.ToString(), System.Text.Encoding.UTF8); }
         catch { }
         Console.WriteLine(sb.ToString());
     }
