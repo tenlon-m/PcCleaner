@@ -44,6 +44,18 @@ internal static class Program
             return;
         }
 
+        // 命令行查看/开关开机自启：PcCleaner.exe --autostart [status|on|off]
+        // 走的和设置页、托盘菜单同一段代码（计划任务优先，失败退回 HKCU Run）。
+        if (argv.Length >= 2 && argv[1].Equals("--autostart", StringComparison.OrdinalIgnoreCase))
+        {
+            RunCliAutoStart(argv.Length >= 3 ? argv[2] : "status");
+            return;
+        }
+
+        // 开机自启登记的命令里带 --minimized：登录后直接待在托盘，不弹主界面
+        if (argv.Any(a => a.Equals("--minimized", StringComparison.OrdinalIgnoreCase)))
+            MainForm.StartMinimized = true;
+
         _mutex = new Mutex(true, "PcCleaner_SingleInstance_v1", out var createdNew);
         if (!createdNew)
         {
@@ -128,6 +140,59 @@ internal static class Program
         try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "pc_startup_probe.txt"), sb.ToString(), System.Text.Encoding.UTF8); }
         catch { }
         Console.WriteLine(sb.ToString());
+    }
+
+    private static void RunCliAutoStart(string action)
+    {
+        var sb = new System.Text.StringBuilder();
+        try
+        {
+            sb.AppendLine("version=" + AppInfo.Version);
+            sb.AppendLine("exe=" + AutoStart.CurrentExe);
+            sb.AppendLine("expected=" + AutoStart.ExpectedCommand);
+            sb.AppendLine("isAdmin=" + SafeIsAdmin());
+
+            if (action.Equals("on", StringComparison.OrdinalIgnoreCase))
+            {
+                var ok = AutoStart.Enable(out var msg);
+                sb.AppendLine("enable=" + ok);
+                sb.AppendLine("message=" + msg.Replace("\r", "").Replace("\n", " / "));
+            }
+            else if (action.Equals("off", StringComparison.OrdinalIgnoreCase))
+            {
+                var ok = AutoStart.Disable(out var msg);
+                sb.AppendLine("disable=" + ok);
+                sb.AppendLine("message=" + msg.Replace("\r", "").Replace("\n", " / "));
+            }
+
+            var st = AutoStart.Query();
+            sb.AppendLine("enabled=" + st.Enabled);
+            sb.AppendLine("method=" + st.Method);
+            sb.AppendLine("methodText=" + st.MethodText);
+            sb.AppendLine("registeredExe=" + (st.RegisteredExe ?? ""));
+            sb.AppendLine("registeredArgs=" + (st.RegisteredArgs ?? ""));
+            sb.AppendLine("problem=" + (st.Problem ?? ""));
+            sb.AppendLine("describe=" + AutoStart.Describe(st));
+        }
+        catch (Exception ex)
+        {
+            sb.AppendLine("exception=" + ex);
+        }
+
+        try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "pc_autostart_probe.txt"), sb.ToString(), System.Text.Encoding.UTF8); }
+        catch { }
+        Console.WriteLine(sb.ToString());
+    }
+
+    private static bool SafeIsAdmin()
+    {
+        try
+        {
+            return new System.Security.Principal.WindowsPrincipal(
+                System.Security.Principal.WindowsIdentity.GetCurrent())
+                .IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+        }
+        catch { return false; }
     }
 
     private static void RunCliUninstallScan(string[] argv)    {

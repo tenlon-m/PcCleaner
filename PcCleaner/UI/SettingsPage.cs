@@ -11,8 +11,15 @@ public sealed class SettingsPage : UserControl
     private readonly CheckBox _chkMinTray = new();
     private readonly CheckBox _chkCloseTray = new();
     private readonly CheckBox _chkWarn = new();
+    private readonly CheckBox _chkAutoStart = new();
+    private readonly Label _autoInfo = new();
+    private readonly Button _btnAutoFix;
     private readonly NumericUpDown _warnGb = new();
     private readonly Label _phase = new();
+    /// <summary>本页在「同步系统状态到勾选框」时置位，避免把同步动作当成用户点击又写一遍系统。</summary>
+    private bool _syncing;
+    /// <summary>最近一次在「开机自动启动」勾选框上真实按下鼠标的时间，用来识破非用户点击造成的勾选翻转。</summary>
+    private DateTime _lastAutoStartMouseDown = DateTime.MinValue;
 
     public SettingsPage(MainForm host)
     {
@@ -90,51 +97,110 @@ public sealed class SettingsPage : UserControl
         gb.Location = new Point(248, 192);
         card.Controls.Add(gb);
 
+        // ---- 开机启动（改的是系统登记，勾选即时生效，不用点「保存设置」）----
+        var tAuto = Theme.Label("开机启动", false, Theme.Bold9);
+        tAuto.Location = new Point(20, 224);
+        card.Controls.Add(tAuto);
+
+        _chkAutoStart.Text = "开机自动启动本程序（登录后自动缩到托盘，弹窗拦截与划词翻译照常工作）";
+        _chkAutoStart.AutoSize = true;
+        _chkAutoStart.Location = new Point(20, 254);
+        _chkAutoStart.MouseDown += (s, e) => _lastAutoStartMouseDown = DateTime.UtcNow;
+        // 键盘空格切换也要算"用户自己按的"，否则会被下面的防误触校验当成异常翻转撤回
+        _chkAutoStart.KeyDown += (s, e) => { if (e.KeyCode == Keys.Space) _lastAutoStartMouseDown = DateTime.UtcNow; };
+        card.Controls.Add(_chkAutoStart);
+
+        _chkAutoStart.CheckedChanged += (s, e) =>
+        {
+            if (_syncing || _host.SyncingAutoStart) return;   // 是界面同步改的，不要反过来再写系统
+            // 防误触：只有"刚在这个勾选框上真的按下过鼠标"才认这次变化。
+            // 否则（外部注入的点击、窗口刚弹出时鼠标正好落在勾选框上、键盘误触）一律撤回，
+            // 宁可不开启，也绝不让程序在用户没打算开的时候往系统里写启动项。
+            if ((DateTime.UtcNow - _lastAutoStartMouseDown).TotalMilliseconds > 1500 || !_chkAutoStart.Visible || !Visible)
+            {
+                _syncing = true;
+                try { _chkAutoStart.Checked = !_chkAutoStart.Checked; } finally { _syncing = false; }
+                Log.Warn("[自启] 勾选变化不是来自勾选框上的真实点击，已撤回，未改动系统设置");
+                return;
+            }
+            var want = _chkAutoStart.Checked;
+            var ok = _host.SetAutoStart(want, out var msg);
+            if (!ok)
+            {
+                MessageBox.Show(this, msg, "开机自动启动", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            _phase.Text = want ? "已开启开机自启" : "已关闭开机自启";
+            _host.SetStatus(want ? "已开启开机自动启动" : "已关闭开机自动启动");
+        };
+
+        _btnAutoFix = Theme.GhostButton("重新登记", 92, 26);
+        _btnAutoFix.Location = new Point(330, 250);
+        _btnAutoFix.Visible = false;
+        _btnAutoFix.Click += (s, e) =>
+        {
+            var ok = _host.SetAutoStart(true, out var msg);
+            if (!ok) MessageBox.Show(this, msg, "开机自动启动", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            else
+            {
+                _phase.Text = "已重新登记";
+                _host.SetStatus("开机自启动已重新登记为当前程序位置");
+            }
+        };
+        card.Controls.Add(_btnAutoFix);
+
+        _autoInfo.AutoSize = false;
+        _autoInfo.Size = new Size(720, 34);
+        _autoInfo.Font = Theme.Small;
+        _autoInfo.ForeColor = Theme.SubText;
+        _autoInfo.Location = new Point(20, 282);
+        card.Controls.Add(_autoInfo);
+
         var t3 = Theme.Label("数据与日志", false, Theme.Bold9);
-        t3.Location = new Point(20, 238);
+        t3.Location = new Point(20, 320);
         card.Controls.Add(t3);
 
         var btnLogDir = Theme.GhostButton("打开日志目录", 116, 30);
-        btnLogDir.Location = new Point(20, 268);
+        btnLogDir.Location = new Point(20, 350);
         btnLogDir.Click += (s, e) => OpenDir(Log.Dir);
         card.Controls.Add(btnLogDir);
 
         var btnCfgDir = Theme.GhostButton("打开配置目录", 116, 30);
-        btnCfgDir.Location = new Point(146, 268);
+        btnCfgDir.Location = new Point(146, 350);
         btnCfgDir.Click += (s, e) => OpenDir(AppConfig.Dir);
         card.Controls.Add(btnCfgDir);
 
         var btnRegDir = Theme.GhostButton("注册表备份目录", 126, 30);
-        btnRegDir.Location = new Point(272, 268);
+        btnRegDir.Location = new Point(272, 350);
         btnRegDir.Click += (s, e) => OpenDir(Path.Combine(AppConfig.Dir, "regbackup"));
         card.Controls.Add(btnRegDir);
 
         var btnSave = Theme.PrimaryButton("保存设置", 116, 34);
-        btnSave.Location = new Point(20, 316);
+        btnSave.Location = new Point(20, 398);
         btnSave.Click += (s, e) => SaveSettings();
         card.Controls.Add(btnSave);
 
         var btnHelp = Theme.GhostButton("帮助 / 关于（README）", 176, 34);
-        btnHelp.Location = new Point(146, 316);
+        btnHelp.Location = new Point(146, 398);
         btnHelp.Click += (s, e) => _host.OpenHelp();
         card.Controls.Add(btnHelp);
 
         _phase.AutoSize = true;
         _phase.Font = Theme.Small;
         _phase.ForeColor = Theme.Ok;
-        _phase.Location = new Point(340, 324);
+        _phase.Location = new Point(340, 406);
         card.Controls.Add(_phase);
 
         var about = Theme.Label($"{AppInfo.Name}　{AppInfo.VersionTag}　·　垃圾清理、C 盘大文件/软件迁移、卸载残留、启动项、右键菜单、网络修复、重复文件、弹窗拦截、划词翻译", true);
-        about.Location = new Point(20, 372);
+        about.Location = new Point(20, 444);
         card.Controls.Add(about);
 
         var about2 = Theme.Label($"程序位置：{AppInfo.ExeDir}", true);
-        about2.Location = new Point(20, 398);
+        about2.Location = new Point(20, 470);
         card.Controls.Add(about2);
 
         var about3 = Theme.Label("所有删除/禁用操作都有日志（见日志目录），注册表改动会先导出 .reg 备份。按 F1 可随时查看帮助。", true);
-        about3.Location = new Point(20, 420);
+        about3.Location = new Point(20, 492);
         card.Controls.Add(about3);
 
         root.Controls.Add(card, 0, 1);
@@ -143,6 +209,25 @@ public sealed class SettingsPage : UserControl
         root.Controls.Add(foot, 0, 2);
 
         Controls.Add(root);
+
+        SyncAutoStart();
+    }
+
+    /// <summary>把系统里真实的开机自启登记刷到本页（托盘菜单改了也要走这里，保证两处显示一致）。</summary>
+    public void SyncAutoStart()
+    {
+        _syncing = true;
+        try
+        {
+            var st = AutoStart.Query();
+            _chkAutoStart.Checked = st.Enabled;
+            _autoInfo.Text = AutoStart.Describe(st);
+            _autoInfo.ForeColor = !st.Enabled ? Theme.SubText
+                : (string.IsNullOrWhiteSpace(st.Problem) ? Theme.Ok : Theme.Danger);
+            _btnAutoFix.Visible = st.Enabled;   // 程序挪过位置时，一键重新登记成当前 exe
+        }
+        catch (Exception ex) { Log.Warn("[自启] 刷新设置页失败：" + ex.Message); }
+        finally { _syncing = false; }
     }
 
     private void SaveSettings()

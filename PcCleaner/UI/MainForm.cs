@@ -36,6 +36,7 @@ public sealed class MainForm : Form
     private NotifyIcon _tray;
     private ToolStripMenuItem _trayPopupItem;
     private ToolStripMenuItem _trayTranslateItem;
+    private ToolStripMenuItem _trayAutoStartItem;
     private TranslatePopupForm _translatePopup;
     private DateTime _lastSpaceWarn = DateTime.MinValue;
     private bool _allowClose;
@@ -45,6 +46,12 @@ public sealed class MainForm : Form
     private Native.LowLevelMouseProc _mouseProc;
     private bool _translating;
     private long _lastStreamTick;
+
+    /// <summary>由命令行 --minimized 置位：开机自启时不弹主界面，直接缩到托盘。</summary>
+    public static bool StartMinimized;
+
+    /// <summary>防止托盘勾选与设置页勾选互相触发（对勾同步时置位）。</summary>
+    public bool SyncingAutoStart { get; private set; }
 
     public MainForm()
     {
@@ -56,7 +63,18 @@ public sealed class MainForm : Form
         BuildTray();
 
         Load += (s, e) => { RefreshDiskInfo(); ShowPage(GetStartPage()); };
-        Shown += (s, e) => { ApplyTranslationSettings(); ApplyPopupSettings(); };
+        Shown += (s, e) =>
+        {
+            ApplyTranslationSettings(); ApplyPopupSettings();
+            SyncAutoStartUi();
+
+            // 开机自启（计划任务带的 --minimized）：登录后直接待在托盘，不弹主界面
+            if (StartMinimized)
+            {
+                StartMinimized = false;
+                BeginInvoke(new Action(() => HideToTray(true)));
+            }
+        };
 
         FormClosing += OnFormClosing;
         Resize += OnResized;
@@ -419,6 +437,20 @@ public sealed class MainForm : Form
         };
         menu.Items.Add(_trayTranslateItem);
 
+        // 开机自启：勾上就登记计划任务（免 UAC），取消就删掉；与「设置」页的勾选框同一份状态
+        _trayAutoStartItem = new ToolStripMenuItem("开机自动启动") { CheckOnClick = true, Checked = AutoStart.IsEnabled() };
+        _trayAutoStartItem.ToolTipText = "登录 Windows 后自动在托盘运行（计划任务方式不弹 UAC）";
+        _trayAutoStartItem.Click += (s, e) =>
+        {
+            if (SyncingAutoStart) return;
+            var want = _trayAutoStartItem.Checked;
+            var ok = SetAutoStart(want, out var msg);
+            SyncAutoStartUi();
+            if (!ok) MessageBox.Show(Visible ? this : null, msg, "开机自动启动", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            else SetStatus(want ? "已开启开机自动启动" : "已关闭开机自动启动");
+        };
+        menu.Items.Add(_trayAutoStartItem);
+
         menu.Items.Add("清空回收站（所有本地磁盘）", null, async (s, e) =>
         {
             IWin32Window owner = Visible ? this : null;
@@ -499,11 +531,51 @@ public sealed class MainForm : Form
         _tray.DoubleClick += (s, e) => RestoreFromTray();
     }
 
-    private void HideToTray()
+    private void HideToTray(bool silent = false)
     {
         Hide();
         ShowInTaskbar = false;
-        _tray.ShowBalloonTip(2500, "仍在后台运行", "弹窗拦截与划词翻译继续工作，双击托盘图标可重新打开。", ToolTipIcon.Info);
+        if (!silent)
+            _tray.ShowBalloonTip(2500, "仍在后台运行", "弹窗拦截与划词翻译继续工作，双击托盘图标可重新打开。", ToolTipIcon.Info);
+    }
+
+    // ---------------- 开机自启 ----------------
+
+    /// <summary>托盘菜单与设置页共用的开关入口：改系统登记，然后把两处对勾刷成同一状态。</summary>
+    public bool SetAutoStart(bool on, out string message)
+    {
+        bool ok;
+        try
+        {
+            ok = on ? AutoStart.Enable(out message) : AutoStart.Disable(out message);
+        }
+        catch (Exception ex)
+        {
+            message = "设置开机自动启动失败：" + ex.Message;
+            Log.Error("[自启] 未捕获异常", ex);
+            ok = false;
+        }
+
+        SyncAutoStartUi();
+        return ok;
+    }
+
+    /// <summary>把系统里的真实状态刷到托盘菜单项和设置页勾选框（不触发它们的 Click）。</summary>
+    public void SyncAutoStartUi()
+    {
+        SyncingAutoStart = true;
+        try
+        {
+            var st = AutoStart.Query();
+            if (_trayAutoStartItem != null && !_trayAutoStartItem.IsDisposed)
+            {
+                _trayAutoStartItem.Checked = st.Enabled;
+                _trayAutoStartItem.ToolTipText = AutoStart.Describe(st);
+            }
+            _settingsPage?.SyncAutoStart();
+        }
+        catch (Exception ex) { Log.Warn("[自启] 同步界面失败：" + ex.Message); }
+        finally { SyncingAutoStart = false; }
     }
 
     private void RestoreFromTray()

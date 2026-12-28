@@ -14,8 +14,8 @@
     <AssemblyName>PcCleaner</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>app.ico</ApplicationIcon>
-    <Version>1.5.10</Version>
-    <FileVersion>1.5.10.0</FileVersion>
+    <Version>1.5.11</Version>
+    <FileVersion>1.5.11.0</FileVersion>
     <Product>电脑清理与C盘瘦身</Product>
     <AssemblyTitle>电脑清理与C盘瘦身</AssemblyTitle>
     <Company>PcCleaner</Company>
