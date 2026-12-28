@@ -1,3 +1,5 @@
+using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 using PcCleaner.Clean;
 using PcCleaner.Core;
@@ -14,10 +16,22 @@ public sealed class JunkPage : UserControl
     private readonly Button _btnToggle;
     private readonly ProgressBar _bar = new();
     private readonly Label _summary = new();
+    private readonly LinkLabel _howLink;
     private readonly Label _phase = new();
     private readonly Label _currentFile = new();
+    private readonly ImageList _checkImages = new();
     private readonly JunkScanner _scanner = new();
     private readonly JunkCleaner _cleaner = new();
+
+    /// <summary>「只提示、不可勾」的行在分类名前的文字标识（顶替被隐藏的复选框）。</summary>
+    public const string ReportOnlyMarker = "☐ 不可勾";
+
+    /// <summary>某一分类是否可以被勾选清理（「仅提示」类永远不行）。</summary>
+    public static bool Checkable(JunkCategoryResult r) => r != null && !r.Category.ReportOnly;
+
+    // 给冒烟测试用的状态图取样（验证 0 号空白、1/2 号真的画了框）
+    public static Bitmap BlankBoxImageForTest() => BlankBoxImage();
+    public static Bitmap CheckBoxImageForTest(bool ticked) => CheckBoxImage(ticked);
 
     private CancellationTokenSource _cts;
     private bool _busy;
@@ -46,9 +60,27 @@ public sealed class JunkPage : UserControl
         _summary.Font = Theme.Bold9;
         _summary.ForeColor = Theme.Primary;
         _summary.Location = new Point(0, 50);
+
+        // 「仅提示」类出现时才显示的「怎么清？」链接（点开告诉你系统自带的释放方式）
+        _howLink = new LinkLabel
+        {
+            Text = "怎么清？",
+            AutoSize = true,
+            Font = Theme.Bold9,
+            LinkColor = Theme.Primary,
+            ActiveLinkColor = Theme.PrimaryHover,
+            VisitedLinkColor = Theme.Primary,
+            LinkBehavior = LinkBehavior.HoverUnderline,
+            Location = new Point(0, 50),
+            Visible = false,
+            Cursor = Cursors.Hand
+        };
+        _howLink.LinkClicked += (s, e) => ShowUpgradeHint();
+
         head.Controls.Add(title);
         head.Controls.Add(desc);
         head.Controls.Add(_summary);
+        head.Controls.Add(_howLink);
         root.Controls.Add(head, 0, 0);
 
         // 工具条
@@ -81,13 +113,28 @@ public sealed class JunkPage : UserControl
         _list.CheckBoxes = true;
         _list.MultiSelect = true;
         _list.Dock = DockStyle.Fill;
-        _list.Columns.Add("分类", 190);
+        _list.ShowItemToolTips = true;
+        _list.Columns.Add("分类", 230);
         _list.Columns.Add("占用大小", 100);
         _list.Columns.Add("说明 / 风险提示", 320);
-        _list.Columns.Add("路径", 420);
-        _list.ItemChecked += (s, e) => UpdateSummary();
+        _list.Columns.Add("路径", 400);
+        // 自绘状态图：只有给 ListView 挂上 StateImageList，才能把某一行的复选框彻底隐藏（设为 0 号图），
+        // 「仅提示」类就是这样处理的；普通行仍按 Windows 的勾选行为在 1/2 号图之间切换。
+        _checkImages.ImageSize = new Size(16, 16);
+        _checkImages.ColorDepth = ColorDepth.Depth32Bit;
+        _checkImages.Images.Add(BlankBoxImage());      // 0 号：空白（用来隐藏复选框）
+        _checkImages.Images.Add(CheckBoxImage(false)); // 1 号：未勾
+        _checkImages.Images.Add(CheckBoxImage(true));  // 2 号：已勾
+        _list.StateImageList = _checkImages;
+        _list.ItemChecked += (s, e) =>
+        {
+            // 复选框被程序或窗口消息改动后，把「仅提示」行的框重新压回不可见
+            if (e.Item?.Tag is JunkCategoryResult ro && ro.Category.ReportOnly) e.Item.StateImageIndex = 0;
+            UpdateSummary();
+        };
         _list.ItemCheck += List_ItemCheck;
         _list.MouseDown += (s, e) => ListUi.SelectUnderCursor(_list, e);
+        _list.MouseClick += List_MouseClick;
         _list.ContextMenuStrip = BuildMenu();
         root.Controls.Add(_list, 0, 2);
 
@@ -104,6 +151,115 @@ public sealed class JunkPage : UserControl
         root.Controls.Add(foot, 0, 4);
 
         Controls.Add(root);
+    }
+
+    /// <summary>0 号状态图：全空，用来让某一行的复选框「不存在」。</summary>
+    private static Bitmap BlankBoxImage()
+    {
+        var bmp = new Bitmap(16, 16);
+        using var g = Graphics.FromImage(bmp);
+        g.Clear(Color.White);
+        return bmp;
+    }
+
+    /// <summary>1/2 号状态图：仿系统复选框（白底灰框 / 主色填充 + 白勾）。</summary>
+    private static Bitmap CheckBoxImage(bool ticked)
+    {
+        var bmp = new Bitmap(16, 16);
+        using var g = Graphics.FromImage(bmp);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.Clear(Color.White);
+        var box = new Rectangle(2, 2, 12, 12);
+        if (ticked)
+        {
+            using var fill = new SolidBrush(Theme.Primary);
+            using var pen = new Pen(Theme.Primary);
+            g.FillRectangle(fill, box);
+            g.DrawRectangle(pen, box.X, box.Y, box.Width - 1, box.Height - 1);
+            using var tick = new Pen(Color.White, 2f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+            g.DrawLines(tick, new[] { new PointF(5f, 8.6f), new PointF(7.4f, 11f), new PointF(11.6f, 5.2f) });
+        }
+        else
+        {
+            using var pen = new Pen(Theme.SubText);
+            g.DrawRectangle(pen, box.X, box.Y, box.Width - 1, box.Height - 1);
+        }
+        return bmp;
+    }
+
+    /// <summary>把「仅提示」行的复选框彻底隐藏（状态图 0），并保证勾选状态是干净的。</summary>
+    private void HideReportOnlyBoxes()
+    {
+        foreach (ListViewItem it in _list.Items)
+        {
+            if (it.Tag is JunkCategoryResult r && r.Category.ReportOnly)
+            {
+                if (it.Checked) it.Checked = false;
+                it.StateImageIndex = 0;   // 0 = 不画状态图 → 复选框消失，文字左移到框位，由「☐ 不可勾」顶替
+            }
+            else
+            {
+                it.StateImageIndex = it.Checked ? 2 : 1;
+            }
+        }
+    }
+
+    /// <summary>点「仅提示」行左侧原本放复选框的那条窄带时给出说明（点其它位置只是选中行，不打扰）。</summary>
+    private void List_MouseClick(object sender, MouseEventArgs e)
+    {
+        if (e.Button != MouseButtons.Left) return;
+        var hit = _list.HitTest(e.Location);
+        if (hit.Item?.Tag is not JunkCategoryResult r || !r.Category.ReportOnly) return;
+        try
+        {
+            var rc = hit.Item.GetBounds(ItemBoundsPortion.Entire);
+            if (e.X - rc.Left > 22) return;   // 只认框位附近，避免正常查看条目时被打扰
+        }
+        catch { return; }
+        ExplainReportOnly(r.Category.Name);
+    }
+
+    /// <summary>用户点到「仅提示」类的框位（那里已经没有框）时的说明，不改任何状态。</summary>
+    private void ExplainReportOnly(string name)
+    {
+        var msg = $"「{name}」只统计占空间大小，本程序不删除它（属主多是 TrustedInstaller，强删会破坏系统或让升级无法回滚）。释放请用系统自带方式：cleanmgr 勾「以前的 Windows 安装」，或「设置 → 存储 → 临时文件」。";
+        _host.SetStatus(msg);
+        _phase.Text = "该类只提示不可勾：释放请用 cleanmgr「以前的 Windows 安装」";
+        _howLink.Visible = true;
+        UpdateSummary();
+        Log.Info("[垃圾清理] 点到了仅提示分类：" + name);
+    }
+
+    /// <summary>「怎么清？」的说明窗：给出系统自带的释放路径，并可一键跳到「存储」设置页。</summary>
+    private void ShowUpgradeHint()
+    {
+        var size = _results.Where(r => r.Category.ReportOnly && r.Size > 0).Sum(r => r.Size);
+        var text =
+            "Windows 升级残留（Windows.old / $WINDOWS.~BT 等）是系统升级时留下的备份，本程序只统计、不删除。\n\n" +
+            "原因有三：① 属主是 TrustedInstaller，普通删除会被拒绝，强改属主有风险；② 它们是你回滚到旧版本的唯一依据，删掉就退不回去了；" +
+            "③ 由系统自己的清理器删除时才会顺带处理服务、驱动包、$WinREAgent 等关联项，第三方程序只删目录容易留下半残状态。\n\n" +
+            (size > 0 ? $"当前这类共占 {Fmt.Size(size)}。\n\n" : "\n") +
+            "两种官方释放方式（需要管理员权限）：\n" +
+            "1. 运行 cleanmgr → 选 C: → 点「清理系统文件」→ 勾「以前的 Windows 安装」和「临时 Windows 安装文件」→ 确定；\n" +
+            "2. 设置 → 系统 → 存储 → 临时文件 → 勾同名两项 → 删除。\n\n" +
+            "要现在打开「存储 → 临时文件」页面吗？";
+        var r = MessageBox.Show(FindForm(), text, "Windows 升级残留 · 怎么清？",
+            MessageBoxButtons.YesNo, MessageBoxIcon.Information, MessageBoxDefaultButton.Button1);
+        if (r == DialogResult.Yes) OpenStorageSettings();
+    }
+
+    private void OpenStorageSettings()
+    {
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ms-settings:storagesense") { UseShellExecute = true });
+            _host.SetStatus("已打开「存储」设置页，请点【临时文件】并按提示勾选。");
+        }
+        catch (Exception ex)
+        {
+            Log.Error("打开存储设置失败", ex);
+            MessageBox.Show(FindForm(), "打不开设置页，请手动：Win+R → 输入 ms-settings:storagesense → 回车。", "提示");
+        }
     }
 
     private ContextMenuStrip BuildMenu()
@@ -151,7 +307,13 @@ public sealed class JunkPage : UserControl
             {
                 Text = "勾选此项",
                 SeparatorBefore = true,
-                Action = lv => { var it = ListUi.Focused(lv); if (it != null) it.Checked = true; },
+                Action = lv =>
+                {
+                    var it = ListUi.Focused(lv);
+                    if (it == null) return;
+                    if (it.Tag is JunkCategoryResult r && r.Category.ReportOnly) { ExplainReportOnly(r.Category.Name); return; }
+                    it.Checked = true;
+                },
                 EnabledWhen = lv => ListUi.Focused(lv) != null
             },
             new ListUi.MenuItem
@@ -241,20 +403,27 @@ public sealed class JunkPage : UserControl
 
         foreach (var r in _results.OrderByDescending(x => x.Size))
         {
-            var item = new ListViewItem(r.Category.Name);
+            // 「仅提示」类没有复选框，用文字标识顶替（否则那一格空着，用户会以为界面坏了）；
+            // 名称里的「（仅提示）」和这个标识重复，显示时去掉，省出宽度给真正的名字。
+            var shownName = r.Category.Name.Replace("（仅提示）", "");
+            var name = r.Category.ReportOnly ? ReportOnlyMarker + "　" + shownName : shownName;
+            var item = new ListViewItem(name);
             item.SubItems.Add(Fmt.Size(r.Size));
             item.SubItems.Add(r.Category.Note);
             item.SubItems.Add(r.PathSummary);
             item.Tag = r;
+            item.ToolTipText = r.Category.Name + "\n" + r.Category.Note;   // 说明列放不下时，悬停看全文
             // 回收站是不可恢复操作：永不从上次的勾选状态恢复，每次都要用户自己勾
             var isRecycle = r.Category.IsRecycleBin;
             item.Checked = !r.Category.ReportOnly && r.Size > 0 && (isRecycle
                 ? false
                 : (hasSaved ? checkedIds.Contains(r.Category.Id) : r.Category.DefaultChecked));
             if (r.Size == 0) item.ForeColor = Theme.SubText;
+            else if (r.Category.ReportOnly) item.ForeColor = Theme.Careful;   // 琥珀色：看得见、不可勾
             _list.Items.Add(item);
         }
         _list.EndUpdate();
+        HideReportOnlyBoxes();
     }
 
     private void SetAllChecked(bool value)
@@ -262,16 +431,23 @@ public sealed class JunkPage : UserControl
         foreach (ListViewItem item in _list.Items)
         {
             var r = (JunkCategoryResult)item.Tag;
-            if (r.Size > 0 && !r.Category.ReportOnly) item.Checked = value;
+            if (r.Size > 0 && Checkable(r)) item.Checked = value;
         }
+        HideReportOnlyBoxes();
     }
 
     /// <summary>“仅提示”的分类（如 Windows 升级残留）不允许勾选，防止误以为本程序会删。</summary>
     private void List_ItemCheck(object sender, ItemCheckEventArgs e)
     {
         if (e.Index < 0 || e.Index >= _list.Items.Count) return;
-        if (_list.Items[e.Index].Tag is JunkCategoryResult r && r.Category.ReportOnly && e.NewValue == CheckState.Checked)
-            e.NewValue = CheckState.Unchecked;
+        var item = _list.Items[e.Index];
+        if (item.Tag is JunkCategoryResult r && r.Category.ReportOnly)
+        {
+            // 框已被隐藏（状态图 0），但 Windows 仍会对那格点击做出勾选反应，所以这里照旧拦下并说明；
+            // 状态图会在 ItemChecked 里被重新压回 0，框不会「冒」出来。
+            if (e.NewValue == CheckState.Checked) e.NewValue = CheckState.Unchecked;
+            if (e.CurrentValue != e.NewValue) ExplainReportOnly(r.Category.Name);
+        }
     }
 
     private void ToggleAll()
@@ -287,6 +463,7 @@ public sealed class JunkPage : UserControl
         if (_results.Count == 0)
         {
             _summary.Text = "尚未扫描";
+            _howLink.Visible = false;
             return;
         }
 
@@ -298,7 +475,14 @@ public sealed class JunkPage : UserControl
             .Sum(r => r.Size);
 
         _summary.Text = $"合计可清理 {Fmt.Size(total)}　已勾选 {Fmt.Size(selected)}"
-            + (hint > 0 ? $"　另有仅提示 {Fmt.Size(hint)}（升级残留，需用系统磁盘清理）" : "");
+            + (hint > 0 ? $"　另有仅提示 {Fmt.Size(hint)}（不可勾，需用系统磁盘清理）" : "");
+
+        _howLink.Visible = hint > 0;
+        if (_howLink.Visible)
+        {
+            _howLink.Location = new Point(_summary.Right + 8, _summary.Top);
+            _howLink.BringToFront();
+        }
     }
 
     private async void BtnClean_Click(object sender, EventArgs e)
