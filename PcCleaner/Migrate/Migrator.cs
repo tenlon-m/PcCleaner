@@ -68,6 +68,10 @@ public sealed class Migrator
         if (guard == GuardLevel.Block)
             throw new InvalidOperationException("该路径禁止迁移：" + (string.IsNullOrWhiteSpace(guardWhy) ? "系统保护目录" : guardWhy) + "\n" + source);
 
+        // 第二道闸：用户自己加进排除名单的路径，界面不给勾、这里也再拦一次（防改数据文件绕过）
+        if (ExcludeList.IsExcluded(source))
+            throw new InvalidOperationException("该路径在你自己的排除名单里（永不清理 / 永不迁移）。要先迁移请到「设置 → 排除名单」里移除。\n" + source);
+
         if (item.IsFolder && PathUtil.IsReparsePoint(source))
             throw new InvalidOperationException("该目录已经是联结/符号链接，无需再次迁移");
 

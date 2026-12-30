@@ -407,7 +407,11 @@ public sealed class JunkPage : UserControl
             var name = r.Category.ReportOnly ? ReportOnlyMarker + "　" + shownName : shownName;
             var item = new ListViewItem(name);
             item.SubItems.Add(Fmt.Size(r.Size));
-            item.SubItems.Add(r.Category.Note);
+            // 有排除名单命中时明确写出来，避免用户以为"怎么只扫出这么点"
+            var note = r.Category.Note;
+            if (r.Excluded != null && r.Excluded.Count > 0)
+                note += $"（其中 {r.Excluded.Count} 处已在你的排除名单里，已跳过）";
+            item.SubItems.Add(note);
             item.SubItems.Add(r.PathSummary);
             item.Tag = r;
             item.ToolTipText = r.Category.Name + "\n" + r.Category.Note;   // 说明列放不下时，悬停看全文

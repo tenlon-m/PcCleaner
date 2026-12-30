@@ -41,6 +41,9 @@ public sealed class JunkScanner
         return results.Where(r => r != null).ToList();
     }
 
+    /// <summary>单分类扫描（自检/CLI 用；界面走 ScanAsync）。</summary>
+    public static JunkCategoryResult ScanCategory(JunkCategory cat, CancellationToken ct = default) => ScanOne(cat, ct);
+
     private static JunkCategoryResult ScanOne(JunkCategory cat, CancellationToken ct)
     {
         var result = new JunkCategoryResult { Category = cat };
@@ -61,6 +64,12 @@ public sealed class JunkScanner
             {
                 if (result.Resolved.Contains(target)) continue;
                 result.Resolved.Add(target);
+                // 用户排除名单：整块跳过，并在结果里记一笔（界面会写「已排除 N 处」）
+                if (ExcludeList.IsExcluded(target))
+                {
+                    result.Excluded.Add(target);
+                    continue;
+                }
                 var (size, count) = Measure(target, ct);
                 result.Size += size;
                 result.FileCount += count;
@@ -73,6 +82,7 @@ public sealed class JunkScanner
     {
         long size = 0;
         long count = 0;
+        if (ExcludeList.IsExcluded(path)) return (0, 0);
         // 单文件目标（如 C:\DumpStack.log.tmp）也要先过系统保护判断
         if (PathGuard.IsAdminUndeletable(path)) return (0, 0);
         try
@@ -92,6 +102,7 @@ public sealed class JunkScanner
             {
                 // 管理员也删不掉的系统独占日志（如 waasmedic）不计入可清理体积，避免"能清 238MB 实际清不掉"
                 if (PathGuard.IsAdminUndeletable(file)) continue;
+                if (ExcludeList.IsExcluded(file)) continue;
                 size += new FileInfo(file).Length;
                 count++;
             }

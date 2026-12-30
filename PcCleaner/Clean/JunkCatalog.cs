@@ -21,6 +21,8 @@ public sealed class JunkCategoryResult
     public long Size { get; set; }
     public long FileCount { get; set; }
     public List<string> Resolved { get; set; } = new();
+    /// <summary>被用户排除名单整块跳过的路径（界面用来写「已排除 N 处」）。</summary>
+    public List<string> Excluded { get; set; } = new();
     public string Error { get; set; }
 
     public string PathSummary

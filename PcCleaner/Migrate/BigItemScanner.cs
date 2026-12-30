@@ -60,6 +60,8 @@ public sealed class BigItemScanner
                 // 结构性禁止的目录（Windows / AppData / 分区根…）直接跳过，不进列表；
                 // 系统组件与含联结的目录仍然列出来，标成"受保护"，看得见但勾不了。
                 if (PathGuard.IsStructuralBlock(dir)) continue;
+                // 用户排除名单：连列都不列（列表越干净，越不容易误勾）
+                if (ExcludeList.IsExcluded(dir)) continue;
 
                 ct.ThrowIfCancellationRequested();
                 await gate.WaitAsync(ct);
@@ -80,6 +82,7 @@ public sealed class BigItemScanner
             foreach (var file in files)
             {
                 ct.ThrowIfCancellationRequested();
+                if (ExcludeList.IsExcluded(file)) continue;
                 try
                 {
                     var fi = new FileInfo(file);
@@ -109,6 +112,7 @@ public sealed class BigItemScanner
             {
                 var fi = new FileInfo(file);
                 if (!fi.Exists || fi.Length < thresholdBytes) continue;
+                if (ExcludeList.IsExcluded(fi.FullName)) continue;
                 var guard = PathGuard.CheckMigration(fi.FullName);
                 try
                 {

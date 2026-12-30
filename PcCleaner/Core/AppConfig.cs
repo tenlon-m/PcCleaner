@@ -65,6 +65,9 @@ public sealed class AppConfig
     // 记住上次勾选的垃圾分类
     public List<string> JunkCheckedIds { get; set; } = new();
 
+    /// <summary>用户排除名单：命中的路径「永不清理、永不迁移」（见 ExcludeList）。</summary>
+    public List<string> ExcludePaths { get; set; } = new();
+
     // 无障碍接口取不到文字时，用系统自带屏幕 OCR 兜底
     public bool UseScreenOcr { get; set; } = true;
 
@@ -101,12 +104,16 @@ public sealed class AppConfig
                     cfg.PopupRules ??= DefaultPopupRules();
                     cfg.JunkCheckedIds ??= new List<string>();
                     cfg.DuplicateRoots ??= new List<string>();
+                    cfg.ExcludePaths ??= new List<string>();
+                    ExcludeList.Bind(cfg);   // 排除名单跟着配置走，CLI 自检与界面都生效
                     return cfg;
                 }
             }
         }
         catch (Exception ex) { Log.Warn("读取配置失败，使用默认配置：" + ex.Message); }
-        return new AppConfig();
+        var fresh = new AppConfig();
+        ExcludeList.Bind(fresh);
+        return fresh;
     }
 
     public void Save()

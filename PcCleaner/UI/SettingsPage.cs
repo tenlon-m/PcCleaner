@@ -187,9 +187,44 @@ public sealed class SettingsPage : UserControl
         _chkShellUnlock.Checked = _host.Cfg.ShellUnlockMenu;
         flow.Controls.Add(_chkShellUnlock);
 
-        var t4 = Theme.Label("数据与日志", false, Theme.Bold9);
+        var t4 = Theme.Label("排除名单（永不清理 / 永不迁移）", false, Theme.Bold9);
         t4.Margin = new Padding(0, 0, 0, 4);
         flow.Controls.Add(t4);
+
+        // 排除名单是"通用规则会扫到，但我要留一手"的出口：清除/迁移/空间分析三处都会照着它跳过
+        var excludeRow = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            Margin = new Padding(0, 0, 0, 6),
+            BackColor = Color.White
+        };
+        flow.Controls.Add(excludeRow);
+
+        var btnExclude = Theme.GhostButton("管理排除名单…", 136, 30);
+        btnExclude.Margin = new Padding(0, 0, 10, 0);
+        btnExclude.Click += (s, e) =>
+        {
+            using var dlg = new ExcludeDialog();
+            dlg.ShowDialog(this);
+            RefreshExcludeInfo();
+            _host.SetStatus("排除名单已更新，下次扫描/清理即生效");
+        };
+        excludeRow.Controls.Add(btnExclude);
+
+        _excludeInfo.AutoSize = true;
+        _excludeInfo.Font = Theme.Small;
+        _excludeInfo.ForeColor = Theme.SubText;
+        _excludeInfo.Margin = new Padding(0, 8, 0, 0);
+        _excludeInfo.BackColor = Color.White;
+        excludeRow.Controls.Add(_excludeInfo);
+        RefreshExcludeInfo();
+
+        var t5 = Theme.Label("数据与日志", false, Theme.Bold9);
+        t5.Margin = new Padding(0, 0, 0, 4);
+        flow.Controls.Add(t5);
 
         var dataRow = new FlowLayoutPanel
         {
@@ -286,7 +321,27 @@ public sealed class SettingsPage : UserControl
 
         Controls.Add(root);
 
+        // 复选框文字"重影"修复：
+        // 这几个勾选框的 Font 原来是从窗体继承来的，本机实测截图能看到文字被重复画一遍、上下错开几像素；
+        // 弹窗拦截页那几个清晰的勾选框都是"显式给 Font + AutoSize"，照它改。
+        foreach (var cb in new Control[] { _chkMinTray, _chkCloseTray, _chkWarn, _chkAutoStart, _chkShellUnlock })
+        {
+            if (cb is not CheckBox c) continue;
+            c.Font = Theme.Text10;
+            c.AutoSize = true;
+            c.UseVisualStyleBackColor = true;
+        }
+
         SyncAutoStart();
+    }
+
+    private readonly Label _excludeInfo = new();
+
+    private void RefreshExcludeInfo()
+    {
+        _excludeInfo.Text = ExcludeList.Count == 0
+            ? "未设置（清理/瘦身按规则全量处理）"
+            : $"已排除 {ExcludeList.Count} 条路径，清理跳过、瘦身不列、迁移拒绝";
     }
 
     /// <summary>把系统里真实的开机自启登记刷到本页（托盘菜单改了也要走这里，保证两处显示一致）。</summary>

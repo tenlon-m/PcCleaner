@@ -113,8 +113,16 @@ public sealed class MigratePage : UserControl
         _btnRollback.Margin = new Padding(0, 0, 8, 0);
         _btnRollback.Click += (s, e) => OpenRollback();
         _btnLinks = Theme.GhostButton("联结管理", 100, 30);
-        _btnLinks.Margin = new Padding(0, 0, 16, 0);
+        _btnLinks.Margin = new Padding(0, 0, 8, 0);
         _btnLinks.Click += (s, e) => OpenJunctionManager();
+        // 空间分析：先看清空间被谁占了，再决定迁移/清理哪一块
+        var btnMap = Theme.GhostButton("空间分析", 100, 30);
+        btnMap.Margin = new Padding(0, 0, 16, 0);
+        btnMap.Click += (s, e) =>
+        {
+            using var dlg = new SpaceMapDialog(@"C:\");
+            dlg.ShowDialog(FindForm());
+        };
 
         _chkAdvanced.Text = "高级模式(实验性)";
         _chkAdvanced.AutoSize = true;
@@ -157,6 +165,7 @@ public sealed class MigratePage : UserControl
         row2.Controls.Add(_btnMigrate);
         row2.Controls.Add(_btnRollback);
         row2.Controls.Add(_btnLinks);
+        row2.Controls.Add(btnMap);
         row2.Controls.Add(_chkAdvanced);
         row2.Controls.Add(_chkStrict);
         row2.Controls.Add(_chkShortcut);
@@ -371,6 +380,20 @@ public sealed class MigratePage : UserControl
                     try { Clipboard.SetText(mi.Path); } catch { }
                 },
                 EnabledWhen = lv => ListUi.Focused(lv) != null
+            },
+            new ListUi.MenuItem
+            {
+                // 用户判断"这个目录我清楚它的用途、必须留在原处"，就一键拉进排除名单：
+                // 下次扫描不再出现，迁移端也会拒绝，避免手滑勾错
+                Text = "从此处排除（不再列出 / 拒绝迁移）",
+                Action = lv =>
+                {
+                    var mi = ListUi.Focused(lv)?.Tag as MigrateItem;
+                    if (mi == null) return;
+                    ExcludeDialog.QuickAdd(this, new[] { mi.Path }, "这条目");
+                    _ = ScanAsync();   // 名单变了，重扫一次把排除项从列表里去掉
+                },
+                EnabledWhen = lv => !_busy && ListUi.Focused(lv) != null
             },
             new ListUi.MenuItem
             {

@@ -4,17 +4,31 @@ using PcCleaner.Core;
 
 namespace PcCleaner.UI;
 
-/// <summary>【启动项】页：Run/RunOnce 与启动文件夹的启用、禁用、删除。</summary>
+/// <summary>【启动项】页：Run/RunOnce、启动文件夹、计划任务、第三方服务、登录外壳的启用/禁用/删除。</summary>
 public sealed class StartupPage : ToolPageBase
 {
     private readonly ListView _list = new();
     private List<StartupItem> _items = new();
     private bool _busy;
+    private readonly ComboBox _filter = new();
+    /// <summary>true = 只看本工具/系统里"已启用"的，false = 全看。</summary>
+    private bool _onlyEnabled;
+
+    private static readonly (string label, StartupSource? source)[] FilterOptions =
+    {
+        ("全部来源", null),
+        ("注册表 Run/RunOnce", StartupSource.Registry),
+        ("启动文件夹", StartupSource.StartupFolder),
+        ("计划任务", StartupSource.ScheduledTask),
+        ("系统服务", StartupSource.Service),
+        ("登录外壳", StartupSource.Winlogon)
+    };
 
     public StartupPage(MainForm host) : base(host,
         "开机启动项",
-        "列出注册表 Run / RunOnce 与「启动」文件夹里的自启程序，每项都标了「功能说明」和「建议」：建议保留 / 看情况 / 可禁用 / 死链可清 / 未收录。禁用不是删除：条目会被搬到本工具的隔离区，随时可以恢复。",
-        "提示：标「建议保留」（杀毒、输入法、显卡/声卡驱动、系统组件）的项禁用前会再问你一次；未收录的项请先看「命令 / 路径」再决定。")
+        "五类自启一起看：①注册表 Run/RunOnce ②「启动」文件夹 ③计划任务（开机/登录触发的） ④第三方自动启动服务 ⑤登录外壳 Winlogon。" +
+        "每项都标了「功能说明」和「建议」：建议保留 / 看情况 / 可禁用 / 死链可清 / 未收录。禁用不是删除：注册表项与启动文件搬进本工具隔离区，服务只改启动类型并记下原值，随时可以恢复。",
+        "提示：登录外壳（Winlogon）属系统关键组件，只展示、不提供禁用；Microsoft 自家服务不列出，避免把第三方服务埋掉。")
     {
         Theme.StyleListView(_list);
         _list.MultiSelect = true;
@@ -63,6 +77,23 @@ public sealed class StartupPage : ToolPageBase
             if (it != null) ListUi.OpenLocation(ExePath(it));
         }, width: 130);
 
+        // 来源筛选：五类混在一起看会很长，默认全看，需要时切到某一类
+        var lblFilter = Theme.Label("来源", false, Theme.Text9);
+        lblFilter.Margin = new Padding(14, 8, 4, 0);
+        Toolbar.Controls.Add(lblFilter);
+        _filter.DropDownStyle = ComboBoxStyle.DropDownList;
+        _filter.Width = 150;
+        _filter.Margin = new Padding(0, 5, 8, 0);
+        _filter.Font = Theme.Text9;
+        foreach (var (label, _) in FilterOptions) _filter.Items.Add(label);
+        _filter.SelectedIndex = 0;
+        _filter.SelectedIndexChanged += (s, e) => RenderItems();
+        Toolbar.Controls.Add(_filter);
+
+        var chkOnly = new CheckBox { Text = "只看已启用", AutoSize = true, Font = Theme.Text9, Margin = new Padding(0, 8, 0, 0) };
+        chkOnly.CheckedChanged += (s, e) => { _onlyEnabled = chkOnly.Checked; RenderItems(); };
+        Toolbar.Controls.Add(chkOnly);
+
         Refresh_();
     }
 
@@ -108,42 +139,10 @@ public sealed class StartupPage : ToolPageBase
         {
             Say("正在读取启动项…");
             _items = await Task.Run(() => StartupItems.ScanWithHints(CancellationToken.None));
-            _list.BeginUpdate();
-            _list.Items.Clear();
-            foreach (var it in _items)
-            {
-                var li = new ListViewItem(it.Name);
-                li.SubItems.Add(it.SourceText);
-                li.SubItems.Add(it.Location);
-                li.SubItems.Add(it.StatusText);
-                li.SubItems.Add(it.AdviceText);
-                li.SubItems.Add(it.Description);
-                li.SubItems.Add(it.Command);
-                li.Tag = it;
-                li.ToolTipText = $"{it.Name}\n作用：{it.Description}\n建议：{it.AdviceText}（{StartupHints.AdviseReason(it.Advice)}）\n命令：{it.Command}";
-                // ListView 默认「整行同色」：不给 UseItemStyleForSubItems=false，给某个 SubItem 上色会被直接忽略（v1.5.9 修的）
-                li.UseItemStyleForSubItems = false;
-                if (!it.Enabled)
-                {
-                    li.ForeColor = Theme.SubText;
-                    foreach (ListViewItem.ListViewSubItem sub in li.SubItems) sub.ForeColor = Theme.SubText;
-                }
-                var adviceCell = li.SubItems[4];
-                adviceCell.ForeColor = it.Advice switch
-                {
-                    StartupAdvice.Keep => Theme.Ok,          // 绿：建议保留
-                    StartupAdvice.Unknown => Theme.Danger,   // 红：未收录，先看路径
-                    StartupAdvice.Broken => Theme.SubText,   // 灰：死链可清
-                    StartupAdvice.Careful => Theme.Careful,  // 橙：看情况
-                    _ => Theme.Text                          // 可禁用：正常字色
-                };
-                adviceCell.Font = new Font(li.Font, FontStyle.Bold);
-                _list.Items.Add(li);
-            }
-            _list.EndUpdate();
+            RenderItems();
             // 后台读完了但用户已经切到别的页（比如启动就直接进「设置」）：别把本页的统计写进状态栏，
             // 否则设置页上会挂着「共 8 项（已启用 8，已禁用 0）」这种看着像状态没更新的文案
-            if (Visible) Say($"共 {_items.Count} 项（已启用 {_items.Count(i => i.Enabled)}，已禁用 {_items.Count(i => !i.Enabled)}）");
+            if (Visible) Say(BuildSummary());
         }
         catch (Exception ex)
         {
@@ -153,10 +152,71 @@ public sealed class StartupPage : ToolPageBase
         finally { _refreshing = false; }
     }
 
+    private string BuildSummary()
+    {
+        var parts = new List<string> { $"共 {_items.Count} 项（已启用 {_items.Count(i => i.Enabled)}，已禁用 {_items.Count(i => !i.Enabled)}）" };
+        foreach (var (label, source) in FilterOptions.Skip(1))
+        {
+            if (source == null) continue;
+            int n = _items.Count(i => i.Source == source);
+            if (n > 0) parts.Add($"{label} {n}");
+        }
+        return string.Join("，", parts);
+    }
+
+    /// <summary>按当前筛选条件把 _items 画进列表（来源下拉 + 只看已启用）。</summary>
+    private void RenderItems()
+    {
+        var source = FilterOptions[Math.Max(0, Math.Min(_filter.SelectedIndex, FilterOptions.Length - 1))].source;
+        var view = _items.Where(i => source == null || i.Source == source)
+                         .Where(i => !_onlyEnabled || i.Enabled)
+                         .ToList();
+
+        _list.BeginUpdate();
+        _list.Items.Clear();
+        foreach (var it in view)
+        {
+            var li = new ListViewItem(it.Name);
+            li.SubItems.Add(it.SourceText);
+            li.SubItems.Add(it.Location);
+            li.SubItems.Add(it.StatusText);
+            li.SubItems.Add(it.AdviceText);
+            li.SubItems.Add(it.Description);
+            li.SubItems.Add(it.Command);
+            li.Tag = it;
+            li.ToolTipText = $"{it.Name}\n来源：{it.SourceText} · {it.Location}\n作用：{it.Description}\n" +
+                             $"建议：{it.AdviceText}（{StartupHints.AdviseReason(it.Advice)}）\n命令：{it.Command}";
+            // ListView 默认「整行同色」：不给 UseItemStyleForSubItems=false，给某个 SubItem 上色会被直接忽略（v1.5.9 修的）
+            li.UseItemStyleForSubItems = false;
+            if (!it.Enabled)
+            {
+                li.ForeColor = Theme.SubText;
+                foreach (ListViewItem.ListViewSubItem sub in li.SubItems) sub.ForeColor = Theme.SubText;
+            }
+            var adviceCell = li.SubItems[4];
+            adviceCell.ForeColor = it.Protected ? Theme.Careful
+                : it.Advice switch
+                {
+                    StartupAdvice.Keep => Theme.Ok,          // 绿：建议保留
+                    StartupAdvice.Unknown => Theme.Danger,   // 红：未收录，先看路径
+                    StartupAdvice.Broken => Theme.SubText,   // 灰：死链可清
+                    StartupAdvice.Careful => Theme.Careful,  // 橙：看情况
+                    _ => Theme.Text                          // 可禁用：正常字色
+                };
+            adviceCell.Font = new Font(li.Font, FontStyle.Bold);
+            _list.Items.Add(li);
+        }
+        _list.EndUpdate();
+    }
+
     private void ToggleSelected()
     {
         if (_busy) return;
         var items = _list.SelectedItems.Cast<ListViewItem>().Select(i => i.Tag as StartupItem).Where(i => i != null).ToList();
+        if (items.Count == 0) return;
+
+        // 系统关键组件（登录外壳 Winlogon 等）一律不动：与其让下面的调用失败，不如先讲清楚
+        items = DropProtected(items);
         if (items.Count == 0) return;
 
         // 防误禁：要禁用的项里有「建议保留」的，先把它们是干什么的摊开问一遍
@@ -200,11 +260,39 @@ public sealed class StartupPage : ToolPageBase
             MessageBox.Show(FindForm(), "以下项目处理失败：\n\n" + string.Join("\n", errors), "部分失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
 
+    /// <summary>去掉系统关键组件（并在真的去掉时告诉用户为什么），返回还能处理的那部分。</summary>
+    private List<StartupItem> DropProtected(List<StartupItem> items)
+    {
+        var blocked = items.Where(i => i.Protected).ToList();
+        if (blocked.Count == 0) return items;
+        MessageBox.Show(FindForm(),
+            "下面这些是系统关键组件，本工具只展示、不改动：\n\n" +
+            string.Join("\n", blocked.Select(i => $"· {i.Name}（{i.SourceText}）—— {i.ProtectedReason}")) +
+            "\n\n它们已从本次操作里排除。",
+            "系统关键组件不可改动", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        return items.Where(i => !i.Protected).ToList();
+    }
+
     private void DeleteSelected()
     {
         if (_busy) return;
         var items = _list.SelectedItems.Cast<ListViewItem>().Select(i => i.Tag as StartupItem).Where(i => i != null).ToList();
         if (items.Count == 0) return;
+
+        items = DropProtected(items);
+        if (items.Count == 0) return;
+
+        // 服务删注册项属于破坏性操作：这里直接挡掉，只允许禁用
+        var svcCount = items.Count(i => i.Source == StartupSource.Service);
+        if (svcCount > 0)
+        {
+            MessageBox.Show(FindForm(),
+                $"选中的 {svcCount} 项是系统服务。删服务的注册项属于破坏性操作（卸载软件也可能因此失败），" +
+                "本工具只提供「禁用」——需要它时不启动即可。服务项已从本次删除里排除。",
+                "服务不提供删除", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            items = items.Where(i => i.Source != StartupSource.Service).ToList();
+            if (items.Count == 0) return;
+        }
 
         var confirm = MessageBox.Show(FindForm(),
             "彻底删除会移除注册表值或启动文件，无法通过本工具恢复（注册表项会先导出备份）：\n\n" +

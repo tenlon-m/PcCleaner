@@ -126,20 +126,45 @@ public static class StartupHints
         new(new[] { "sysceo", "drvceo", "驱动总裁", "drivergenius", "驱动精灵", "驱动人生" }, "第三方驱动安装器 / 推广组件，装完驱动就没必要开机跑", StartupAdvice.CanDisable),
         new(new[] { "xiaobai", "小白一键重装" }, "一键重装系统的辅助工具自启，平时用不到", StartupAdvice.CanDisable),
         new(new[] { "cloud", "helper", "assist", "助手", "promote", "advert" }, "厂商助手 / 推广组件（多为常驻推送），一般可以禁用", StartupAdvice.CanDisable),
+
+        // —— 第三方服务（扫描时已排除 Microsoft 自家服务，这里只覆盖常见的第三方常驻） ——
+        new(new[] { "mysql", "mariadb" }, "MySQL / MariaDB 数据库服务：自动随开机启动，平时不连数据库可以改成手动", StartupAdvice.Careful),
+        new(new[] { "postgresql", "postgres" }, "PostgreSQL 数据库服务：随开机启动，用不到时改成手动启动更省内存", StartupAdvice.Careful),
+        new(new[] { "mongodb" }, "MongoDB 数据库服务：随开机启动，不开发时可禁用", StartupAdvice.CanDisable),
+        new(new[] { "redis" }, "Redis 缓存服务：随开机启动，不开发时可禁用", StartupAdvice.CanDisable),
+        new(new[] { "sqlserver", "sqlbrowser" }, "SQL Server 数据库 / 浏览器服务：随开机启动，用不到时禁用", StartupAdvice.Careful),
+        new(new[] { "oracle" }, "Oracle 数据库相关服务：随开机启动，很吃内存，不用时禁用", StartupAdvice.Careful),
+        new(new[] { "clash", "v2ray", "xray", "sing-box", "singbox", "mihomo" }, "代理 / 网络转发服务的常驻（TUN 模式要它才能全局代理），不需要时再禁用", StartupAdvice.Careful),
+        new(new[] { "tailscale", "zerotier" }, "虚拟组网服务（异地访问内网用），不用异地访问可禁用", StartupAdvice.Careful),
+        new(new[] { "nats", "rabbitmq", "kafka", "zookeeper", "elasticsearch" }, "中间件 / 消息队列服务：随开机启动，不开发时可禁用", StartupAdvice.CanDisable),
+        new(new[] { "adguard", "pi-hole", "pihole" }, "广告拦截 DNS 服务的常驻，禁用后系统 DNS 会回到默认", StartupAdvice.Careful),
+        new(new[] { "flexnet", "sentinel", "hasp", "elise" }, "软件授权（加密狗 / 许可）服务：禁了对应商业软件会提示未授权，谨慎", StartupAdvice.Careful),
+        new(new[] { "vnc", "radmin" }, "远程桌面 / 远程控制服务：不需要远程访问时禁用更安全", StartupAdvice.CanDisable),
     };
 
     /// <summary>给一个自启项算出「功能说明」和「建议」。</summary>
     public static (string summary, StartupAdvice advice) Describe(StartupItem item)
     {
+        // 系统关键组件（登录外壳等）：本工具不给禁用，说明写清楚是什么、为什么不许动
+        if (item.Protected)
+            return ($"系统关键组件：{item.Detail}。{item.ProtectedReason}，本工具只展示不改动", StartupAdvice.Keep);
+
         var exe = StartupItems.TargetExe(item);
         var exeName = string.IsNullOrEmpty(exe) ? "" : Path.GetFileName(exe).ToLowerInvariant();
         var vendor = VendorOf(exe).ToLowerInvariant();
-        // 名字 + 命令行（含完整路径，D 盘的也在这里） + exe 文件名 + 厂商目录名
-        var hay = (item.Name + " " + item.Command + " " + exeName + " " + vendor).ToLowerInvariant();
+        // 名字 + 命令行（含完整路径，D 盘的也在这里） + exe 文件名 + 厂商目录名 + 服务名/触发说明
+        var hay = (item.Name + " " + item.Command + " " + exeName + " " + vendor + " " +
+                   item.ServiceName + " " + item.Detail).ToLowerInvariant();
 
-        // 1) 目标不存在 → 死链，直接说清楚
-        if (!string.IsNullOrEmpty(exe) && !File.Exists(exe) && !Directory.Exists(exe))
+        // 1) 目标不存在 → 死链，直接说清楚（COM 处理器 / 邮件动作没有 exe，不能当死链）
+        if (!string.IsNullOrEmpty(exe) && !File.Exists(exe) && !Directory.Exists(exe)
+            && !item.Command.StartsWith("（非可执行文件动作", StringComparison.Ordinal))
             return ("指向的程序已不存在（卸载残留的死链），禁用或删除都没有影响", StartupAdvice.Broken);
+
+        // 非可执行文件动作的计划任务：没有 exe 可查，别误报成死链
+        if (item.Command.StartsWith("（非可执行文件动作", StringComparison.Ordinal))
+            return ("计划任务的动作不是普通 exe（COM 处理器 / 邮件等），由系统组件执行；" +
+                    "不需要它时可以在「计划任务」里禁用", StartupAdvice.Careful);
 
         // 2) 内置知识库
         foreach (var r in Rules)
@@ -147,7 +172,20 @@ public static class StartupHints
                 if (hay.Contains(k, StringComparison.OrdinalIgnoreCase))
                     return (r.Summary, r.Advice);
 
-        // 3) 读 exe 版本信息凑一句（带上所在目录，非系统盘的软件也能看出是谁家的）
+        // 3) Windows 自带的计划任务：多数是维护/遥测/应用更新，禁之前想清楚是哪一类
+        if (item.Source == StartupSource.ScheduledTask && item.TaskName.StartsWith(@"\Microsoft\", StringComparison.OrdinalIgnoreCase))
+            return ($"Windows 自带的计划任务（{item.Detail}）：多为系统维护、遥测上报或商店应用更新，" +
+                    "禁用一般不影响日常使用，但个别会推迟驱动/应用更新", StartupAdvice.Careful);
+
+        // 4) 服务：说明它是什么启动方式，避免"这行到底开没开"
+        if (item.Source == StartupSource.Service)
+        {
+            var ver2 = TryVersionText(exe);
+            return ($"第三方后台服务（{item.Detail}）{(ver2 == null ? "" : "：" + ver2)}{Where(exe)}；" +
+                    "禁用后该软件的相关功能要手动启动服务才能用", StartupAdvice.Careful);
+        }
+
+        // 5) 读 exe 版本信息凑一句（带上所在目录，非系统盘的软件也能看出是谁家的）
         var ver = TryVersionText(exe);
         var where = Where(exe);
         if (ver != null)

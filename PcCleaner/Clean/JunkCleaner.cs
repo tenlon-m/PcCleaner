@@ -95,6 +95,12 @@ public sealed class JunkCleaner
                 foreach (var target in item.Resolved)
                 {
                     ct.ThrowIfCancellationRequested();
+                    // 第二道闸：排除名单里的路径绝不动手（扫描端已跳过，这里防数据文件/旧结果绕过）
+                    if (ExcludeList.IsExcluded(target))
+                    {
+                        Log.Info("[清理] 排除名单命中，跳过：" + target);
+                        continue;
+                    }
                     DeleteTarget(target, cat, ctx, progress, ct);
                 }
             }
@@ -162,6 +168,8 @@ public sealed class JunkCleaner
             ct.ThrowIfCancellationRequested();
             // 管理员也删不掉的系统独占日志：不算可清理、也不算失败，直接不碰
             if (PathGuard.IsAdminUndeletable(file)) continue;
+            // 目录内部也有例外：用户可能只排除了某个子目录（如 %TEMP%\我的工程）
+            if (ExcludeList.IsExcluded(file)) continue;
             ctx.LastFile = file;
             DeleteOneFile(file, ctx, progress);
             Report(progress, ctx, file);

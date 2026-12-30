@@ -1,5 +1,6 @@
 using System.Windows.Forms;
 using PcCleaner.Core;
+using PcCleaner.Migrate;
 using PcCleaner.UI;
 
 namespace PcCleaner;
@@ -60,6 +61,17 @@ internal static class Program
             return;
         }
 
+        // 调试用：直接打开某个目录的空间分析窗口（便于截图与验收）
+        if (argv.Length >= 2 && argv[1].Equals("--space-map", StringComparison.OrdinalIgnoreCase))
+        {
+            Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            var start = argv.Length >= 3 ? argv[2] : @"C:\";
+            Application.Run(new SpaceMapDialog(start));
+            return;
+        }
+
         // 调试用：直接打开「回收站明细与清空」窗口（等同于托盘右键点那一项），方便截图与验收
         if (argv.Length >= 2 && argv[1].Equals("--recycle-dialog", StringComparison.OrdinalIgnoreCase))
         {
@@ -67,6 +79,20 @@ internal static class Program
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.Run(new RecycleBinDialog());
+            return;
+        }
+
+        // 命令行自检：一级目录占用统计（PcCleaner.exe --dirsize "<目录>"），便于真机核对耗时与结果
+        if (argv.Length >= 3 && argv[1].Equals("--dirsize", StringComparison.OrdinalIgnoreCase))
+        {
+            RunCliDirSize(argv[2]);
+            return;
+        }
+
+        // 命令行自检/脚本化：排除名单（PcCleaner.exe --exclude list|add <路径>|remove <路径>|clear|test <路径>）
+        if (argv.Length >= 2 && argv[1].Equals("--exclude", StringComparison.OrdinalIgnoreCase))
+        {
+            RunCliExclude(argv);
             return;
         }
 
@@ -213,6 +239,76 @@ internal static class Program
             sb.AppendLine("ERROR " + ex);
         }
         try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "pc_unlock_scan.txt"), sb.ToString(), System.Text.Encoding.UTF8); }
+        catch { }
+        Console.WriteLine(sb.ToString());
+    }
+
+    private static void RunCliDirSize(string dir)
+    {
+        var sb = new System.Text.StringBuilder();
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            var cfg = AppConfig.Load();
+            var nodes = DirSizeMap.ScanAsync(dir, CancellationToken.None, null).GetAwaiter().GetResult();
+            sb.AppendLine($"dir={dir}");
+            sb.AppendLine($"elapsed_ms={sw.ElapsedMilliseconds}");
+            sb.AppendLine($"items={nodes.Count}");
+            foreach (var n in nodes)
+                sb.AppendLine($"{n.SizeText}\t{n.PercentText}\t{(n.IsDir ? "dir" : "file")}\t{(n.Excluded ? "excluded" : "")}\t{n.Name}");
+            sb.AppendLine("share_sum=" + nodes.Sum(n => n.Share).ToString("F4"));
+        }
+        catch (Exception ex) { sb.AppendLine("ERROR " + ex); }
+        var outFile = Path.Combine(Path.GetTempPath(), "pc_dirsize.txt");
+        try { File.WriteAllText(outFile, sb.ToString(), System.Text.Encoding.UTF8); } catch { }
+        Console.WriteLine(sb.ToString());
+    }
+
+    /// <summary>
+    /// 排除名单的命令行入口：list / add &lt;路径&gt; / remove &lt;路径&gt; / clear / test &lt;路径&gt;
+    /// 走的是界面上同一个 ExcludeList，方便脚本化验收（也方便排查"为什么这个目录没被清理"）。
+    /// </summary>
+    private static void RunCliExclude(string[] argv)
+    {
+        var sb = new System.Text.StringBuilder();
+        try
+        {
+            var cfg = AppConfig.Load();   // Load 内部已 ExcludeList.Bind
+            // argv[0]=exe, argv[1]=--exclude, argv[2]=子命令, argv[3]=路径
+            var action = argv.Length >= 3 ? argv[2].ToLowerInvariant() : "list";
+            var arg = argv.Length >= 4 ? argv[3] : "";
+
+            switch (action)
+            {
+                case "add":
+                    sb.AppendLine(ExcludeList.Add(arg, out var addErr) ? "add=ok" : "add=fail " + addErr);
+                    break;
+                case "remove":
+                    sb.AppendLine(ExcludeList.Remove(arg) ? "remove=ok" : "remove=fail 不在名单里");
+                    break;
+                case "clear":
+                    ExcludeList.Clear();
+                    sb.AppendLine("clear=ok");
+                    break;
+                case "test":
+                    var norm = ExcludeList.NormalizePath(arg);
+                    sb.AppendLine("test=" + (ExcludeList.IsExcluded(norm) ? "excluded" : "not-excluded"));
+                    sb.AppendLine("normalized=" + norm);
+                    break;
+                default:
+                    break;
+            }
+
+            sb.AppendLine("version=" + AppInfo.Version);
+            sb.AppendLine("count=" + ExcludeList.Count);
+            foreach (var p in ExcludeList.Roots) sb.AppendLine("  * " + p + (Directory.Exists(p) || File.Exists(p) ? "" : "  (已不存在)"));
+            GC.KeepAlive(cfg);
+        }
+        catch (Exception ex)
+        {
+            sb.AppendLine("ERROR " + ex);
+        }
+        try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "pc_exclude.txt"), sb.ToString(), System.Text.Encoding.UTF8); }
         catch { }
         Console.WriteLine(sb.ToString());
     }
