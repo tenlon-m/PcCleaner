@@ -26,6 +26,13 @@ public sealed class TranslatePage : UserControl
     private readonly Label _phase = new();
     private bool _testing;
     private bool _refreshing;
+    private bool _syncingModel;
+
+    /// <summary>模型文件字节数（读不到算 0，仅用于"哪个更大"的判断）。</summary>
+    private static long LenOf(string path)
+    {
+        try { var fi = new FileInfo(path); return fi.Exists ? fi.Length : 0; } catch { return 0; }
+    }
 
     public TranslatePage(MainForm host)
     {
@@ -90,6 +97,16 @@ public sealed class TranslatePage : UserControl
         _model.DropDownStyle = ComboBoxStyle.DropDown;   // 可下拉选择，也可手动输入
         _model.Width = 300;
         _model.Margin = new Padding(0, 2, 8, 0);
+        // 用户自己从下拉里挑过模型，就记一笔：以后刷新列表不再自动换成"更大的那个"
+        _model.SelectedIndexChanged += (s, e) =>
+        {
+            if (_syncingModel || _refreshing || _model.SelectedIndex < 0) return;
+            if (_host.Cfg.TranslateEngine != "local-gguf") return;
+            if (_host.Cfg.GgufModelManual) return;
+            _host.Cfg.GgufModelManual = true;
+            _host.Cfg.Save();
+            Log.Info($"[翻译] 用户手动选择了内置模型 {_model.Text}，后续不再自动切换");
+        };
         row2.Controls.Add(_model);
 
         _btnModels = Theme.GhostButton("刷新模型列表", 118, 28);
@@ -363,17 +380,51 @@ public sealed class TranslatePage : UserControl
 
                 var kept = files.FirstOrDefault(f => string.Equals(f, current, StringComparison.OrdinalIgnoreCase));
                 var picked = kept;
+                // 用户没亲手选过模型时，如果目录里出现了明显更大的模型，自动切过去：
+                // 换模型的人不用再去改配置，装好新版模型就直接生效（体积大的一般更聪明）。
+                if (!_host.Cfg.GgufModelManual && files.Count > 1)
+                {
+                    var biggest = files
+                        .Select(f => new { Name = f, Len = LenOf(Path.Combine(LocalGgufEngine.ModelsDir, f)) })
+                        .OrderByDescending(x => x.Len).First();
+                    var curLen = picked != null ? LenOf(Path.Combine(LocalGgufEngine.ModelsDir, picked)) : 0;
+                    if (biggest.Len > curLen * 1.5 && biggest.Len > curLen + 100L * 1024 * 1024)
+                        picked = biggest.Name;
+                }
                 if (picked == null)
                 {
                     var auto = LocalGgufEngine.ResolvePath(null);
                     picked = auto != null ? Path.GetFileName(auto) : files[0];
                 }
-                _model.Text = picked;
+
+                var autoSwitched = !string.Equals(picked, current, StringComparison.OrdinalIgnoreCase) &&
+                                   !string.IsNullOrWhiteSpace(current);
+                _syncingModel = true;
+                try { _model.Text = picked; } finally { _syncingModel = false; }
                 _host.Cfg.GgufModel = picked;
                 _host.Cfg.Save();
 
                 _modelHint.ForeColor = Theme.SubText;
-                _modelHint.Text = $"已找到 {files.Count} 个内置模型，当前使用 {picked}（目录：{LocalGgufEngine.ModelsDir}）";
+                _modelHint.Text = autoSwitched
+                    ? $"发现更大的模型，已自动从 {current} 换成 {picked}（共 {files.Count} 个内置模型，目录：{LocalGgufEngine.ModelsDir}）"
+                    : $"已找到 {files.Count} 个内置模型，当前使用 {picked}（目录：{LocalGgufEngine.ModelsDir}）";
+
+                // 体积提醒：0.5B 级别的模型遇到长句、成语、专业词会明显出错，别让用户以为"翻译功能就这么弱"
+                try
+                {
+                    var full = Path.Combine(LocalGgufEngine.ModelsDir, Path.GetFileName(picked));
+                    if (File.Exists(full))
+                    {
+                        var mb = new FileInfo(full).Length / (1024.0 * 1024.0);
+                        if (mb < 700)
+                        {
+                            _modelHint.ForeColor = Theme.Careful;
+                            _modelHint.Text += $"　⚠ 这个模型只有 {mb:F0} MB（0.5B 级），长句、成语和专业词容易翻错；" +
+                                                "换成 1.5B 的 GGUF（约 1 GB）质量明显更好，程序会自动选体积最大的那个";
+                        }
+                    }
+                }
+                catch { }
                 return;
             }
 
@@ -443,7 +494,12 @@ public sealed class TranslatePage : UserControl
 
         if (cfg.TranslateEngine == "local-gguf")
         {
-            cfg.GgufModel = _model.Text.Trim();
+            var picked = _model.Text.Trim();
+            // 用户在页面上自己改过模型 → 记下来，之后刷新列表不再自动换成"更大的那个"
+            if (!string.IsNullOrWhiteSpace(picked) &&
+                !string.Equals(picked, cfg.GgufModel, StringComparison.OrdinalIgnoreCase))
+                cfg.GgufModelManual = true;
+            cfg.GgufModel = picked;
             LocalGgufEngine.Reset();   // 换模型后释放旧模型
         }
         else

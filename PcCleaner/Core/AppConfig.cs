@@ -54,6 +54,12 @@ public sealed class AppConfig
     public string LocalModel { get; set; } = "qwen2.5:7b";
     /// <summary>内置本地模型（models 目录里的 .gguf 文件名）；留空自动挑体积最大的那个。</summary>
     public string GgufModel { get; set; } = string.Empty;
+    /// <summary>
+    /// 用户是否亲手在内置模型下拉里选过模型。为 false 时（默认），
+    /// 程序发现目录里有明显更大的模型会自动切过去（v1.6.1：换了新模型不用手动改配置）；
+    /// 一旦用户自己选过，就不再自动改，尊重用户的选择。
+    /// </summary>
+    public bool GgufModelManual { get; set; }
     public string TargetLang { get; set; } = "zh-CN";
     public string Hotkey { get; set; } = "Ctrl+Alt+D";
     public bool MouseMiddleClick { get; set; }

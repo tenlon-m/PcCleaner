@@ -34,6 +34,29 @@ public sealed class Translator
     private static readonly Dictionary<string, TranslateResult> Cache = new(StringComparer.OrdinalIgnoreCase);
     private const int CacheMax = 300;
 
+    /// <summary>
+    /// 缓存用的模型身份：内置引擎取"实际解析到的文件名 + 字节数"，换了模型文件就一定换键；
+    /// 其它引擎沿用配置里的模型名。
+    /// </summary>
+    private static string ModelIdentity(string engine, AppConfig cfg)
+    {
+        if (engine == "local-gguf")
+        {
+            try
+            {
+                var p = LocalGgufEngine.ResolvePath(cfg.GgufModel);
+                if (!string.IsNullOrEmpty(p))
+                {
+                    var fi = new FileInfo(p);
+                    return fi.Name + "#" + fi.Length;
+                }
+            }
+            catch { }
+            return "(no-model)";
+        }
+        return cfg.GgufModel ?? "";
+    }
+
     public async Task<TranslateResult> TranslateAsync(string text, AppConfig cfg, CancellationToken ct,
         Action<string> onPartial = null)
     {
@@ -42,7 +65,8 @@ public sealed class Translator
         if (text.Length > 1500) text = text.Substring(0, 1500);
 
         var engine = string.IsNullOrWhiteSpace(cfg.TranslateEngine) ? "local-gguf" : cfg.TranslateEngine;
-        var cacheKey = engine + "|" + (cfg.LocalModel ?? "") + "|" + (cfg.GgufModel ?? "") + "|" + text;
+        // 缓存键要带上"真正用到的模型身份"，否则换了模型文件（名字没变、或配置留空按体积取最大的）还会命中旧模型的译文
+        var cacheKey = engine + "|" + (cfg.LocalModel ?? "") + "|" + ModelIdentity(engine, cfg) + "|" + text;
         if (engine != "online-google")
         {
             lock (Cache)

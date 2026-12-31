@@ -153,7 +153,13 @@ public static class LocalGgufEngine
             LLamaWeights weights;
             lock (LoadLock) weights = _weights;
 
-            var translated = await RunAsync(weights, path, TranslateOnlyPrompt, text, 220, onPartial, ct).ConfigureAwait(false);
+            // 先按原文语言定方向，再发指令：之前用的是"中文翻英文/英文翻中文"两可的一句话，
+            // 1.5B 这类模型碰到英文长句会犹豫（实测 "The cache has gone stale…" 干脆不动手），
+            // 明确告诉它"这是英文，翻成中文"就正常了。
+            bool srcIsChinese = HasCjk(text);
+            var firstPrompt = srcIsChinese ? ForceEnglishPrompt : ForceChinesePrompt;
+
+            var translated = await RunAsync(weights, path, firstPrompt, text, 220, onPartial, ct).ConfigureAwait(false);
             if (string.IsNullOrWhiteSpace(translated))
                 return new TranslateResult { Ok = false, Provider = "内置本地模型", Error = "模型没有输出内容，可换一个更大的模型试试" };
 
